@@ -42,6 +42,7 @@ import numpy as np
 
 import checkpoint as C
 import checkpoint_qwen35 as Q
+import fp4q_cuda
 import model_sections as S
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -377,8 +378,13 @@ class Experts:
             yield b
 
 
-def _nvfp4_matrix(x: np.ndarray):
+def _nvfp4_matrix(x: np.ndarray, u: np.ndarray | None = None):
     gs = Q.fp4q_global(float(np.abs(x).max()))
+    if u is not None:
+        done = fp4q_cuda.rows_bf16(u, u.shape[0], u.shape[1], gs)
+        if done is not None:
+            codes, sc = done
+            return C.nvfp4_rows(codes, sc).tobytes(), gs
     codes, sc = Q.fp4q_rows(x, gs)
     return C.nvfp4_rows(codes, sc).tobytes(), gs
 
@@ -417,13 +423,15 @@ def _expert_blobs(gu_path, gu_off, dn_path, dn_off, h, ff, e0, n, pes) -> bytes:
     out = []
     for i in range(n):
         e = e0 + i
-        gu = S._bf16_to_f32(np.fromfile(gu_path, "<u2", count=2 * ff * h, offset=gu_off + e * 2 * ff * h * 2)).reshape(2 * ff, h)
-        dn = S._bf16_to_f32(np.fromfile(dn_path, "<u2", count=h * ff, offset=dn_off + e * h * ff * 2)).reshape(h, ff)
+        u_gu = np.fromfile(gu_path, "<u2", count=2 * ff * h, offset=gu_off + e * 2 * ff * h * 2).reshape(2 * ff, h)
+        u_dn = np.fromfile(dn_path, "<u2", count=h * ff, offset=dn_off + e * h * ff * 2).reshape(h, ff)
+        gu = S._bf16_to_f32(u_gu)
+        dn = S._bf16_to_f32(u_dn)
         if not (np.isfinite(gu).all() and np.isfinite(dn).all()):
             return f"expert {e}: a non-finite value"
-        bg, sg = _nvfp4_matrix(gu[:ff])
-        bu, su = _nvfp4_matrix(gu[ff:])
-        bd, sd = _nvfp4_matrix(dn)
+        bg, sg = _nvfp4_matrix(gu[:ff], u_gu[:ff])
+        bu, su = _nvfp4_matrix(gu[ff:], u_gu[ff:])
+        bd, sd = _nvfp4_matrix(dn, u_dn)
         tail = np.array([sg, su, np.float32(sd) * np.float32(pes[i]), 0.0], dtype="<f4")
         if not (np.isfinite(tail).all() and (tail[:3] > 0).all()):
             return f"expert {e}: a scale that is not finite and positive"
