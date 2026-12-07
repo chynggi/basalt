@@ -51,7 +51,11 @@ The scheduler follows vLLM's v1 scheduler (FCFS, whole-prompt admission, a 2048-
 newest-first preemption with preempted requests resuming before new ones) with three exceptions:
 
 - **Bitwise batch invariance.** A request's tokens are the same alone, batched, drafted or not: row classes (below), the
-  canonical prompt grid and row-invariant kernels. vLLM's batch-shape-dependent kernels give no such guarantee.
+  canonical prompt grid and row-invariant kernels. vLLM's batch-shape-dependent kernels give no such guarantee. It holds when
+  every routed expert is computed on one side, all on the GPU or all on the CPU; with experts split between VRAM and RAM (an
+  expert cache, the CPU pool, the PCIe share) a token's bits can depend on where its experts ran, which depends on the cache's
+  history, so outputs can differ in the last bits between runs and between alone and batched
+  ([batching.md](batching.md#lossless-identity)).
 - **Single-stream full context.** The pool always holds one conversation of `--max-context`; slots are only made beside it,
   and their memory gives way to a request the pool cannot otherwise hold (preemption), never the reverse.
 - **Skip-ahead.** A long prompt read gives way at its next chunk boundary to a much shorter waiting request (`BYIELD`), so a
@@ -184,6 +188,7 @@ slot waits for another's turn.
 | --- | --- |
 | `kv_back(positions)`, `kv_trim(positions)`, `kv_pool_line()`, `kv_bytes()` | the session's cells from the model's pool; `core::PooledKv` (`add_cells`: every per-position cache in one range, the kernels reading cells `KvInt8::cs` apart; `add_fixed`: the state) and `core::SharedKvPool` do the work |
 | `save_cells(kv, positions)`, `restore_cells(kv, positions)` | swap preemption, the conversation cache |
+| `copies_cells()`, `can_copy_cells_from(from, positions)`, `copy_cells_from(from, positions)` | with two or more slots, a request can start from another slot's checkpoint, even while that slot decodes. A source missing the checkpoint's draft window is skipped before comparing it with the request's own prefix and the RAM/disk tiers. The chosen source's cells are copied device to device, then its running state. |
 | `running_state(pos, save, rs)`, `running_restored(pos, head)` | the recurrent state's checkpoints |
 | `prefill_window_rows()`, `prefill_beside_rows()`, `prefill_chunk(r)` with `r.beside` | the canonical grid, the shortest chunk read beside windows, and reads beside windows |
 | `batch_rows()`, `round_rows(slots)`, `ModelAdapter::max_slots()` | the rows a batch window holds, the draft rows a round of that many slots fills, the most slots |
