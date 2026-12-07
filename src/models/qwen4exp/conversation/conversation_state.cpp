@@ -114,7 +114,7 @@ bool conversation_state_sizes(const ModelGeometry& g, ConversationStateSizes& z,
         !product(convolution, {(uint64_t) g.ssm_conv_channels, (uint64_t) (g.ssm_d_conv - 1)}) ||
         !add(recurrence, convolution) ||
         !product(z.gdn, {(uint64_t) g.n_gdn_layers(), recurrence, sizeof(float)}) ||
-        !product(z.ple, {basalt::kernels::NG_HIST, basalt::kernels::NG_HC_DIM, sizeof(float)}) ||
+        !product(z.ple, {(uint64_t) basalt::kernels::NG_HIST, (uint64_t) basalt::kernels::ple_hc_dim(), sizeof(float)}) ||
         !product(z.tail, {(uint64_t) (basalt::kernels::qsa_real_shapes().idx_block - 1),
                           (uint64_t) g.idx_key_dim, sizeof(float)}) ||
         !product(z.dead, {(uint64_t) g.idx_key_dim, sizeof(float)}))
@@ -241,7 +241,7 @@ bool conversation_checkpoint_restore(const ConversationCheckpoint& c, SessionSta
         for (size_t j = 0; j < owned_qsa(ss); ++j) {
             const auto& st = owned(ss, j);
             if (!z.dead) continue;
-            if (const auto status = cudaMemcpyAsync(st.idx_pooled + row * g.idx_key_dim, st.idx_dead, z.dead,
+            if (const auto status = cudaMemcpyAsync(st.idx_pooled + row * st.idx_pooled_stride, st.idx_dead, z.dead,
                                                     cudaMemcpyDeviceToDevice, nullptr); status != cudaSuccess) {
                 error = std::string("conversation snapshot running-state copy: ") + cudaGetErrorString(status);
                 return false;
