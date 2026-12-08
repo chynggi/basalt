@@ -77,8 +77,39 @@ function spark(a, max) {
 function miniChart(a, color, fill, shown) {
   const max = nice(Math.max(40, num(shown) ? shown : 0, ...a.filter(num)));
   const y = v => 100 - 3 - Math.min(v, max) / max * 90;
-  return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${baseLine}`
+  return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" data-max="${max}">${baseLine}`
     + lines(a, y).map(p => area(p, fill) + poly(p, `stroke="${color}" stroke-width="1.6"`)).join("") + `</svg><span class="tk">${tick(max)}</span>`;
+}
+// hover on a hero chart: a guide line, a dot and "412 tok/s · 23 s ago" at the sample under the pointer (mouse or touch). The
+// chart is redrawn on every poll, so the pointer's position is kept on the container and the overlay is put back after each draw.
+function hoverChart(el, a) {
+  el._a = a;
+  const paint = () => {
+    let g = el.querySelector(".hv");
+    const svg = el.querySelector("svg"), i = el._i;
+    if (i == null || !svg) { if (g) g.remove(); return; }
+    const v = a[i], max = +svg.dataset.max, x = i / (a.length - 1) * 100, ago = a.length - 1 - i;
+    if (!g) { g = document.createElement("div"); g.className = "hv"; g.innerHTML = `<i></i><b></b><span></span>`; el.append(g); }
+    g.style.left = `calc((100% - 34px) * ${x / 100})`;
+    g.classList.toggle("flip", x > 60);
+    g.classList.toggle("off", v == null);
+    g.children[1].style.top = v == null ? "" : `${100 - 3 - Math.min(v, max) / max * 90}%`;
+    text(g.children[2], v == null ? `idle · ${ago} s ago` : `${fmt(v)} tok/s · ${ago ? `${ago} s ago` : "now"}`);
+  };
+  el._paint = paint;
+  if (!el._hover) {
+    el._hover = true;
+    const at = e => {
+      const svg = el.querySelector("svg"); if (!svg) return;
+      const r = svg.getBoundingClientRect(), n = el._a.length;
+      el._i = clamp(Math.round((e.clientX - r.left) / r.width * (n - 1)), 0, n - 1);
+      el._paint();
+    };
+    el.addEventListener("pointerdown", at);
+    el.addEventListener("pointermove", at);
+    for (const t of ["pointerleave", "pointercancel"]) el.addEventListener(t, () => { el._i = null; el._paint(); });
+  }
+  paint();
 }
 
 /* ---- top bar ---- */
@@ -149,6 +180,7 @@ function drawHero(live, hist, reqs, best, slots, total) {
   $("#dec-v").classList.toggle("idle", !liveDec);
   $("#dec-v").style.color = liveDec ? heatAt(Math.max(.56, clamp(dec / heatTop(best.decode && best.decode.tok_s, dec), 0, 1))) : "";
   html($("#dec-chart"), miniChart(tail(hist.tok_s), liveDec ? "var(--accent)" : "var(--fg-2)", liveDec ? "rgba(255,122,61,.14)" : "rgba(154,164,173,.08)", dec));
+  hoverChart($("#dec-chart"), tail(hist.tok_s));
   const bd = best.decode, bp = bestRead(best, reqs), conv = M.conversation;
   const act = slots.filter(x => x.is_processing).length;
   text($("#dec-sub"), total > 1 ? `${total} slots · ${act ? `${act} busy` : "idle"}` : act ? "1 slot · busy" : "1 slot · idle");
@@ -166,6 +198,7 @@ function drawHero(live, hist, reqs, best, slots, total) {
   $("#pre-v").style.color = livePre ? heatAt(Math.max(.56, clamp(pre / heatTop(bp && bp.tok_s, pre), 0, 1))) : "";
   const pa = tail(hist.prefill_tok_s_mean).map(v => v > 0 ? v : v === 0 ? 0 : null);
   html($("#pre-chart"), miniChart(pa, livePre ? "var(--accent)" : "var(--fg-2)", "rgba(154,164,173,.08)", pre));
+  hoverChart($("#pre-chart"), pa);
   const lp = r && num(r.prompt_tokens) ? `${fmt(r.prompt_tokens)} tok${num(r.prompt_ms) ? ` in ${(r.prompt_ms / 1000).toFixed(2)} s` : ""}` : "";
   const hit = r && r.prompt_tokens > 0 && num(r.reused) ? Math.round(r.reused / r.prompt_tokens * 100) : null;
   text($("#pre-sub"), lp ? `last prompt ${lp}${hit != null ? ` · ${hit}% cached` : ""}` : "");
@@ -815,8 +848,7 @@ function draw() {
   const live = M.live || {}, eng = M.engine || {}, hist = M.history || {}, reqs = M.requests || [];
   const total = (live.slots || {}).total || 1, slots = M.slots || [];
   const name = (live.state || "idle")[0].toUpperCase() + (live.state || "idle").slice(1);
-  // a start's load is counted and has the bar: the weights, or the n-gram table going into RAM, each over its own bytes
-  const ld = live.state === "loading" ? live.load || {} : null, counted = ld && ld.kind !== "wake";
+  const ld = live.state === "loading" ? live.load || {} : null, weights = ld && ld.kind !== "wake";
   const models = M.models || [];
   // the start-up checks run while the page is up: how far they are, and the models they refused
   const up = M.startup && M.startup.state === "starting" ? M.startup : null, refused = (M.startup && M.startup.failed) || [];
@@ -827,13 +859,10 @@ function draw() {
   if (failed) { setState("error", failed.text); $("#state").title = failed.text; }
   else if (pending && pending.path === "v1/load") setState("loading", ACT["v1/load"][0]);
   else if (up) setState("loading", `Checking models · ${up.checked} of ${up.total}`);
-  else setState(live.state || "idle", counted ? ld.kind === "ngram" ? "Loading n-gram table" : "Loading" : ld ? "Waking up" : live.queued > 0 ? `${name} · ${live.queued} queued` : none ? models.some(m => m.status.value === "failed") ? "Load failed" : "No model" : sw);
-  const pct = counted && num(ld.percent) ? ld.percent : null;
+  else setState(live.state || "idle", weights ? "Loading" : ld ? "Waking up" : live.queued > 0 ? `${name} · ${live.queued} queued` : none ? models.some(m => m.status.value === "failed") ? "Load failed" : "No model" : sw);
+  const pct = weights && num(ld.percent) ? ld.percent : null;
   text($("#pct"), pct === null ? "" : `${pct}%`); $("#pct").hidden = pct === null;
-  // the fill slides forward only: a bar that starts over (the weights after the table, the next load) is set at once
-  const fill = $("#pbar").firstElementChild;
-  fill.style.transition = (pct || 0) < parseFloat(fill.style.width) ? "none" : "";
-  $("#pbar").hidden = !counted; fill.style.width = `${pct || 0}%`;
+  $("#pbar").hidden = !weights; $("#pbar").firstElementChild.style.width = `${pct || 0}%`;
   text($("#model"), eng.model || "");
   drawModels(models, eng.model);
   drawUnload(models, live);

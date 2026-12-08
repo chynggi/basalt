@@ -62,15 +62,14 @@ bool Verifier::stage_batch(const int* slots, const int* lens, int S, const int32
     // room can send experts out of the cache, which turns the window from the zero-doorbell graph to the doorbell one: the
     // graph is chosen again after it, the doorbell graph's room made in turn, and the choice made last (#1566)
     const auto room_for = [&] {
-        refresh_ar();
+        if (!refresh_ar(err)) return false;
         if (!graph_room || (exec_bm_[bkey(R)] != nullptr && commit_bm_[R] != nullptr)) return true;
         if (graph_room(kBatchGraphBytes, err)) return true;
         err.clear();   // the cache cannot give more: a row count that has not run lately gives up its graphs instead
         return evict_batch_graph(R);
     };
     if (!room_for() || !room_for()) return false;
-    refresh_ar();
-    if (!capture_batch(R, err) || !capture_commit_batch(R, err)) return false;
+    if (!refresh_ar(err) || !capture_batch(R, err) || !capture_commit_batch(R, err)) return false;
     bm_used_[R] = ++bm_tick_;
     const Clock::time_point t0 = Clock::now();
     const QsaShapes s = shapes_of(g);
@@ -147,7 +146,7 @@ bool Verifier::run_slot_segs(const int* rows, const int* lens, int S, const int3
     gs_split_ = false;
     if (!stage_batch(rows, lens, S, tokens, pos, err)) return false;
     const int R = last_t_;   // the window's rows
-    const bool dm = dm_ != nullptr && batch_dm_ && R <= dm_rows_;
+    const bool dm = tail_on() && batch_dm_ && R <= dm_rows_;
     if (dm && !dm_begin(err, nullptr)) return false;
     order_after_commit();
     set_head_keep(0);   // the slots sample with their own parameters: every row exact
@@ -313,6 +312,19 @@ bool Verifier::sample_rows(int S, std::string& err, bool sync) {
     bool pen_any = false;
     for (int t = 0; t < S; ++t) {
         basalt::kernels::SamplerParams sp = slot_sp_[(size_t) last_rows_[t]];
+        const int j = h_segb_[t].j;
+        if (sp.n_drawn > 0 && j < sp.n_drawn) {
+            sp.n_drawn = 1;
+            sp.drafts = sp.drafts + j;
+            sp.q_ids = sp.q_ids + (size_t) j * (size_t) sp.q_n;
+            sp.q_p = sp.q_p + (size_t) j * (size_t) sp.q_n;
+        } else {
+            sp.n_drawn = 0;
+            sp.drafts = nullptr;
+            sp.q_ids = nullptr;
+            sp.q_p = nullptr;
+            sp.q_n = 0;
+        }
         const bool pen = bh_d_ != nullptr && sp.penalty_last_n > 0;
         sp.counter = (uint64_t) last_pos_b_[t];   // Philox(seed, position): the solo window's draw for this position
         if (!pen) sp.penalty_last_n = 0;
