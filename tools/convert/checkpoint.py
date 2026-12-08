@@ -143,6 +143,12 @@ def nvfp4_quantize(w: np.ndarray, col_weight: np.ndarray | None = None,
     if w.shape[1] % 16:
         raise S.ConvertError(f"an NVFP4 matrix has a multiple of 16 columns, not {w.shape[1]}")
     s2 = Q35.fp4q_global(float(np.abs(w).max()))
+    if col_weight is None and hessian is None:
+        import fp4q_cuda
+        u = np.ascontiguousarray(w, dtype=np.float32).view(np.uint32)
+        if not np.count_nonzero(u & np.uint32(0xFFFF)):
+            if (done := fp4q_cuda.rows_bf16((u >> np.uint32(16)).astype("<u2"), w.shape[0], w.shape[1], s2)) is not None:
+                return done[0], done[1], s2
     codes, sc = Q35.fp4q_rows(w, s2, col_weight) if hessian is None else Q35.fp4q_gptq(w, s2, hessian)
     return codes, sc, s2
 
