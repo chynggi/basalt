@@ -166,6 +166,13 @@ def mxfp8_matrix(x: np.ndarray) -> bytes:
     relative, so another power of two rounds a block no better short of its subnormal codes."""
     import checkpoint_qwen35 as Q35      # it imports this module
     rows, K = x.shape
+    if K % 32 or (rows * K) % 128:
+        raise S.ConvertError(f"an MXFP8 matrix has a multiple of 32 columns and whole 128-value blocks, not {rows} x {K}")
+    u = np.ascontiguousarray(x, dtype=np.float32).view(np.uint32)
+    if not np.count_nonzero(u & np.uint32(0xFFFF)):        # exact BF16: the GPU path rounds the same values
+        import mxfp8_cuda
+        if (done := mxfp8_cuda.rows_bf16((u >> np.uint32(16)).astype("<u2"), rows, K)) is not None:
+            return done
     b = x.reshape(rows, K // 32, 32).astype(np.float64)
     amax = np.abs(b).max(axis=2)
     e = np.frexp(amax / 448.0)[1].astype(np.int64)   # within one of the answer: settled by exact comparisons

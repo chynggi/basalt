@@ -16,7 +16,8 @@ def _load():
     if _TRIED:
         return _LIB
     _TRIED = True
-    path = pathlib.Path(__file__).resolve().parent / "fp4q_cuda.dll"
+    here = pathlib.Path(__file__).resolve().parent
+    path = next((p for p in (here / "libfp4q_cuda.so", here / "fp4q_cuda.dll") if p.is_file()), here / "fp4q_cuda.dll")
     try:
         import checkpoint_qwen35 as Q
         lib = ctypes.CDLL(str(path))

@@ -1,10 +1,17 @@
 // tools/convert/fp4q_cuda.cu - checkpoint_qwen35.fp4q_rows on the GPU: BF16 rows -> NVFP4 E2M1 codes and UE4M3 group scales.
 // One thread per 16-value group, the same arithmetic in the same order as the numpy reference (float32, no fused
 // multiply-add, the 16 squared errors summed as numpy's pairwise sum does), so the output is bit-identical to it.
-// Build: nvcc -O3 -fmad=false -arch=sm_120 --shared -o fp4q_cuda.dll fp4q_cuda.cu
+// Build (Linux): nvcc -O3 -fmad=false -arch=sm_120 --shared -Xcompiler -fPIC -o libfp4q_cuda.so fp4q_cuda.cu
+// Build (Windows): nvcc -O3 -fmad=false -arch=sm_120 --shared -o fp4q_cuda.dll fp4q_cuda.cu
 #include <cuda_runtime.h>
 
 #include <cstdint>
+
+#ifdef _WIN32
+#define BASALT_EXPORT __declspec(dllexport)
+#else
+#define BASALT_EXPORT __attribute__((visibility("default")))
+#endif
 
 namespace {
 
@@ -84,12 +91,12 @@ int64_t cap = 0;
 extern "C" {
 
 // ue: the 127 UE4M3 values (float32). 0 on success.
-__declspec(dllexport) int fp4q_init(const float* ue) {
+BASALT_EXPORT int fp4q_init(const float* ue) {
     return cudaMemcpyToSymbol(kUe, ue, sizeof(float) * 127) == cudaSuccess ? 0 : 1;
 }
 
 // rows x cols BF16 (host) -> codes [rows, cols / 2] and scales [rows, cols / 16] (host). 0 on success.
-__declspec(dllexport) int fp4q_rows(const uint16_t* w, int64_t rows, int64_t cols, float gs, uint8_t* codes, uint8_t* scales) {
+BASALT_EXPORT int fp4q_rows(const uint16_t* w, int64_t rows, int64_t cols, float gs, uint8_t* codes, uint8_t* scales) {
     const int64_t n = rows * cols, groups = n / 16;
     if (cols % 16 || n <= 0) return 2;
     if (n > cap) {
