@@ -123,6 +123,16 @@ class NextnTest(unittest.TestCase):
         with self.assertRaises(S.ConvertError):
             A.for_architecture("qwen4exp").split_source(self.model(self.tensors(last_has_nextn=False)), dict(self.MD))
 
+    def test_an_already_stripped_nextn_block_still_trims_metadata(self):
+        t = [x for x in self.tensors(last_has_nextn=False) if not x.name.startswith("blk.2.")]
+        m = self.model(t)
+        A.for_architecture("qwen4exp").split_source(m, dict(self.MD))
+        md = m.files[0].metadata
+        self.assertEqual(md["qwen4exp.block_count"], 2)
+        self.assertNotIn("qwen4exp.nextn_predict_layers", md)
+        self.assertEqual(md["qwen4exp.attention.recurrent_layers"], [True, False])
+        self.assertEqual(md["qwen4exp.attention.compress_ratios"], [0, 4])
+
     def test_no_main_layer_left_is_refused(self):
         with self.assertRaises(S.ConvertError):
             A.for_architecture("qwen4exp").split_source(self.model(self.tensors()), {**self.MD, "qwen4exp.nextn_predict_layers": 3})
