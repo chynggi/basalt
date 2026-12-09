@@ -496,6 +496,14 @@ class ExpertsMxfp8Test(unittest.TestCase):
         self.assertEqual(run.returncode == 0, ok, run.stderr + run.stdout)
         return run.stderr
 
+    def test_rejects_a_matrix_without_whole_row_blocks(self):
+        # The type-46 format is a 128-value block per row, so every row needs a multiple of 128 columns: 2 x 64 has
+        # 128 values in total but no whole block, and read row by row (rows, cols // 128, 132) it has none at all.
+        with self.assertRaisesRegex(S.ConvertError, "multiple of 128 columns"):
+            C.mxfp8_matrix(np.zeros((2, 64), np.float32))
+        with self.assertRaisesRegex(S.ConvertError, "multiple of 128 columns"):
+            C.mxfp8_matrix(np.zeros((16, 96), np.float32))
+
     def test_rounding_rule(self):
         rng = np.random.default_rng(3)
         x = (rng.standard_t(4, size=(4, 256)) * 0.01).astype(np.float32)
