@@ -13,6 +13,7 @@ __pycache__/
 /packs/
 /mtp/
 /.ccache/
+/data/profiles/qwen4exp-dq6k.prof
 .DS_Store
 # the GPU rounding kernels' shared libraries (build them from the .cu beside them)
 tools/convert/lib*_cuda.so
