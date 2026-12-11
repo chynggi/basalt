@@ -1733,20 +1733,24 @@ class Service:
         budget_ready = False
         if self.lang_policy_dir:
             _user_txt = ""
-            for _m in reversed(messages or ()):
-                if isinstance(_m, dict) and _m.get("role") == "user":
-                    _c = _m.get("content")
-                    if isinstance(_c, str):
-                        _user_txt = _c
-                    elif hasattr(_c, "parts"):
-                        _user_txt = "\n".join(str(p) for p in _c.parts)
-                    elif isinstance(_c, list):
-                        _user_txt = "\n".join(
-                            str(p.get("text", "")) for p in _c
-                            if isinstance(p, dict) and p.get("type") in ("text", "input_text")
-                        )
-                    if _user_txt:
-                        break
+            _raw_msgs = (sampling or {}).get("messages") or (sampling or {}).get("input")
+            if isinstance(_raw_msgs, str):
+                _user_txt = _raw_msgs
+            elif isinstance(_raw_msgs, list):
+                for _m in reversed(_raw_msgs):
+                    if isinstance(_m, dict) and _m.get("role") == "user":
+                        _c = _m.get("content")
+                        if isinstance(_c, str):
+                            _user_txt = _c
+                        elif hasattr(_c, "parts"):
+                            _user_txt = "\n".join(str(p) for p in _c.parts)
+                        elif isinstance(_c, list):
+                            _user_txt = "\n".join(
+                                str(p.get("text", "")) for p in _c
+                                if isinstance(p, dict) and p.get("type") in ("text", "input_text")
+                            )
+                        if _user_txt:
+                            break
             sampling = resolve_lang_sampling(
                 sampling,
                 default_profile=self.default_lang_profile,
