@@ -143,6 +143,9 @@ Verifier::~Verifier() {
     if (logit_bias_device_) cudaFree(logit_bias_device_);
     if (row_bias_device_) cudaFree(row_bias_device_);
     if (row_mask_device_) cudaFree(row_mask_device_);
+    if (mthr_logits_device_) cudaFree(mthr_logits_device_);
+    if (mthr_target_device_) cudaFree(mthr_target_device_);
+    if (mthr_stats_device_) cudaFree(mthr_stats_device_);
     if (lp_buf_) cudaFree(lp_buf_);
     if (h_commitb_) cudaFreeHost(h_commitb_);
     if (h_segb_) cudaFreeHost(h_segb_);

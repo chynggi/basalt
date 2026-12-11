@@ -29,6 +29,7 @@
 #include "basalt/models/qwen4exp/decode/layer.hpp"
 #include "basalt/models/qwen4exp/decode/phase_sampler.hpp"
 #include "basalt/models/qwen4exp/decode/session.hpp"
+#include "basalt/kernels/lang_mask.hpp"
 #include "basalt/kernels/sampler.hpp"
 #include "basalt/models/qwen4exp/kernels/ple_dev.hpp"
 #include "basalt/models/qwen4exp/kernels/qsa_seg.hpp"
@@ -275,6 +276,9 @@ public:
     /// window's other rows are untouched.
     bool resample_row(int t, int64_t pos0, const uint32_t* allow_mask, size_t n_words, const float* bias, int32_t& token,
                       std::string& err);
+    /// Like resample_row, plus optional GPU Margin-Aware MTHR + sentinel guard when `mthr != nullptr`.
+    bool resample_row_mthr(int t, int64_t pos0, const uint32_t* allow_mask, size_t n_words, const float* bias,
+                           const basalt::kernels::MthrSpec* mthr, int32_t& token, std::string& err);
 
     /// The penalty histories for `sampling_.penalty_last_n`: ONE ROW PER WINDOW ROW, T rows of `history_len` int32
     /// slots at that stride (`basalt::kernels::penalty_rows` builds them), most recent token LAST, unused front slots
@@ -667,6 +671,10 @@ private:
     float* logit_bias_device_ = nullptr;
     float* row_bias_device_ = nullptr;      ///< resample_row's per-row bias override (e.g. ScriptGuard)
     uint32_t* row_mask_device_ = nullptr;   ///< resample_row's packed allow bitmask
+    float* mthr_logits_device_ = nullptr;   ///< resample_row_mthr's 1-row boosted logits scratch (leaves head_logits_ intact)
+    uint32_t* mthr_target_device_ = nullptr;///< cached L2-resident target-script bitset for MTHR
+    uint64_t mthr_target_key_ = 0;          ///< cache key of mthr_target_device_
+    int* mthr_stats_device_ = nullptr;      ///< 4-int GPU stats [nonfinite, has_valid, max_valid_ord, max_forbid_ord]
     float* lp_buf_ = nullptr;            ///< row_logprobs: its scratch, kLogprobStride floats a row, then the picks
     size_t lp_cap_ = 0;                  ///< its rows
     int device_ = -1;                    ///< the device `init` ran on: run/commit switch to it (layer split)

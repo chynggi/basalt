@@ -112,7 +112,12 @@ bool Verifier::reserve_wide_sampler(std::string& err) {
 
 bool Verifier::resample_row(int t, int64_t pos0, const uint32_t* allow_mask, size_t n_words, const float* bias,
                             int32_t& token, std::string& err) {
-    if (next_ != nullptr) return next_->resample_row(t, pos0, allow_mask, n_words, bias, token, err);   // a layer split: the head is on the last stage
+    return resample_row_mthr(t, pos0, allow_mask, n_words, bias, nullptr, token, err);
+}
+
+bool Verifier::resample_row_mthr(int t, int64_t pos0, const uint32_t* allow_mask, size_t n_words, const float* bias,
+                                 const basalt::kernels::MthrSpec* mthr, int32_t& token, std::string& err) {
+    if (next_ != nullptr) return next_->resample_row_mthr(t, pos0, allow_mask, n_words, bias, mthr, token, err);   // a layer split: the head is on the last stage
     const OnDevice on_device(device_);
     const size_t want_words = ((size_t) n_vocab_ + 31u) / 32u;
     if (head_logits_ == nullptr || t < 0 || (allow_mask != nullptr && n_words != want_words)) {
@@ -155,8 +160,44 @@ bool Verifier::resample_row(int t, int64_t pos0, const uint32_t* allow_mask, siz
     sp.n_drawn = 0;
     sp.drafts = nullptr;
     if (bias != nullptr) sp.logit_bias = row_bias_device_;
-    basalt::kernels::sample_tokens(head_logits_ + (size_t) t * (size_t) n_vocab_, 1, (int) n_vocab_, hist, hist_n, sp,
-                  m_out_, cs_);
+
+    const float* sample_logits = head_logits_ + (size_t) t * (size_t) n_vocab_;
+    const bool use_mthr = (mthr != nullptr && allow_mask != nullptr && mthr->target_bits != nullptr && mthr->delta > 0.0f);
+    if (use_mthr) {
+        const size_t mask_bytes = want_words * sizeof(uint32_t);
+        const size_t logit_bytes = (size_t) n_vocab_ * sizeof(float);
+        if (!mthr_logits_device_ && cudaMalloc((void**) &mthr_logits_device_, logit_bytes) != cudaSuccess) {
+            err = "resample_row_mthr: failed to allocate MTHR logits scratch";
+            return false;
+        }
+        if (!mthr_stats_device_) {
+            if (cudaMalloc((void**) &mthr_stats_device_, 4 * sizeof(int)) != cudaSuccess) {
+                err = "resample_row_mthr: failed to allocate MTHR stats";
+                return false;
+            }
+            basalt::kernels::init_lang_mthr_stats(mthr_stats_device_, cs_);
+        }
+        if (!mthr_target_device_ && cudaMalloc((void**) &mthr_target_device_, mask_bytes) != cudaSuccess) {
+            err = "resample_row_mthr: failed to allocate MTHR target bitset";
+            return false;
+        }
+        if (mthr_target_key_ != mthr->target_key || mthr->target_key == 0) {
+            if (cudaMemcpyAsync(mthr_target_device_, mthr->target_bits, mask_bytes, cudaMemcpyHostToDevice, cs_) != cudaSuccess) {
+                err = "resample_row_mthr: failed to upload MTHR target bitset";
+                return false;
+            }
+            mthr_target_key_ = mthr->target_key;
+        }
+        basalt::kernels::launch_lang_mthr_row(sample_logits, mthr_logits_device_, (int) n_vocab_,
+                                              row_mask_device_, mthr_target_device_, mthr_stats_device_,
+                                              mthr->delta, mthr->margin, cs_);
+        sample_logits = mthr_logits_device_;
+    }
+
+    basalt::kernels::sample_tokens(sample_logits, 1, (int) n_vocab_, hist, hist_n, sp, m_out_, cs_);
+    if (use_mthr) {
+        basalt::kernels::launch_lang_sentinel_guard(m_out_, mthr_stats_device_, cs_);
+    }
     if (cudaStreamSynchronize(cs_) != cudaSuccess) { err = "resample_row: the sampling failed"; return false; }
     token = ((volatile int32_t*) h_out_)[0];
     return true;

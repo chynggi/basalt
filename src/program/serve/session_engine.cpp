@@ -133,6 +133,25 @@ public:
             }
             if (!sv->empty()) script_vocab = std::move(sv);
         }
+        if (!o.lang_policy_dir.empty()) {
+            auto bank = std::make_shared<basalt::program::LangPolicyBank>();
+            std::string lerr;
+            const size_t n_pol = bank->load_dir(o.lang_policy_dir, (uint32_t) n_vocab, lerr);
+            if (!lerr.empty()) {
+                basalt::log::error("basalt serve", "--lang-policy-dir: %s", lerr.c_str());
+                return 2;
+            }
+            if (n_pol == 0) {
+                basalt::log::warn("basalt serve", "--lang-policy-dir %s: no .q4lp tables found",
+                                  o.lang_policy_dir.c_str());
+            } else {
+                std::string names;
+                for (const std::string& p : bank->profile_names()) names += (names.empty() ? "" : ",") + p;
+                basalt::log::info("basalt serve", "lang policy: loaded %zu .q4lp tables (%s), default=%s, mthr=%.2f, margin=%.2f",
+                                  n_pol, names.c_str(), o.lang_profile.c_str(), o.lang_mthr, o.lang_margin);
+                lang_policy_bank = std::move(bank);
+            }
+        }
         return 0;
     }
     // the pack's quantization label (the model registry's, from its tensor formats) and the PCI bus ids of the cards this engine computes on, primary first: what a
@@ -1437,7 +1456,7 @@ public:
         d.n_tokens = T;
         d.pos = p;
         const bool tail_only = e0 == T - 1 && T > 1 && req_logprobs < 0 && (gguard == nullptr || !gguard->on()) &&
-                               !script_guard.on && ppl == nullptr;
+                               !script_guard.on && !lang_guard.on && ppl == nullptr;
         d.drawn_drafts = own_drafts_ && e0 == 0 && ppl == nullptr && T > 1;
         if (tail_only) d.next_token = &outv[(size_t) e0];
         else (T > 1 ? d.row_tokens : d.next_token) = outv.data();
@@ -1470,6 +1489,12 @@ public:
     bool grammar_mutated_ = false;
     bool resample_row(int row, int64_t, const uint32_t* allow_mask, size_t, const float* bias, int32_t& tok, std::string& e) {
         const basalt::model::Result r = rt_.session().resample_row(row, allow_mask, bias, tok);
+        if (!r.ok()) e = r.message;
+        return r.ok();
+    }
+    bool resample_row_mthr(int row, int64_t, const uint32_t* allow_mask, size_t, const float* bias,
+                           const basalt::kernels::MthrSpec* mthr, int32_t& tok, std::string& e) {
+        const basalt::model::Result r = rt_.session().resample_row_mthr(row, allow_mask, bias, mthr, tok);
         if (!r.ok()) e = r.message;
         return r.ok();
     }

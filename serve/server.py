@@ -460,7 +460,10 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
     svc.thinking_loop_tokens = a.thinking_loop_tokens
     svc.thinking_max_codeblocks = a.thinking_max_codeblocks
     svc.force_call_on_reopen = a.force_call_on_reopen
-    svc.gpu_indices = gpus_in_play(cfg, engine_args(cfg) if not a.mock_engine else [])   # the cards /metrics reads
+    _eng_args = engine_args(cfg) if not a.mock_engine else []
+    svc.lang_policy_dir = flag_value(_eng_args, "--lang-policy-dir") or ""
+    svc.default_lang_profile = flag_value(_eng_args, "--lang-profile") or "off"
+    svc.gpu_indices = gpus_in_play(cfg, _eng_args)   # the cards /metrics reads
     svc.gpu_index = svc.gpu_indices[0]
     if multi:
         svc.start_tries = SWAP_START_TRIES

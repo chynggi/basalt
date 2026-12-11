@@ -20,7 +20,7 @@ from serve.util.parallel import parallel_map
 
 CONFIG_VERSION = 2                          # the config file's "version"; a file without one is this format's first
 RUNNING_MAX = 64                            # the most slots; each engine refuses a start above its own
-CONFIG_PATHS = ("model", "tokenizer", "image-dir")       # relative to the config file
+CONFIG_PATHS = ("model", "tokenizer", "image-dir", "lang-policy-dir")       # relative to the config file
 # a model entry's own, and what it may also inherit from the top-level "engine"; other server options are the server's
 ENTRY_OPTIONS = frozenset({"model", "alias"})
 MODEL_OPTIONS = frozenset({
@@ -472,6 +472,8 @@ def checked_sampling(req: dict) -> None:
     sf_mode = req.get("script_filter")
     if sf_mode is not None and sf_mode not in ("off", "auto", "ban-cjk"):
         raise ValueError(f"script_filter: expected 'off', 'auto', or 'ban-cjk', not {sf_mode!r}")
+    from serve.api.lang_policy import validate_lang_fields
+    validate_lang_fields(req)
     m = req.get("mirostat")
     if m is not None and _num(m) and m > 0:
         raise ValueError("mirostat: not supported (its state spans the reply, which the speculative windows "

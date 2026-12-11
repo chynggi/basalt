@@ -211,6 +211,22 @@ bool Runtime::slot_window_accept(int b, SlotWin& w) {
     else while (a < T - 1 && win_[(size_t) a + 1] == out_[(size_t) a]) ++a;
     const int64_t ctx = slot_context(b);
     int emit_a = a;   // last row whose pick is emitted (-1 if grammar hits a dead end on row 0)
+    if (sl.lang_guard.on) {
+        const int max_emit = (int) std::min<int64_t>(std::max<int64_t>(0, sl.max_new - sl.produced),
+                                                     std::max<int64_t>(1, ctx - sl.p - 1));
+        const float* bias_ptr = (sl.bias.size() == (size_t) n_vocab) ? sl.bias.data() : nullptr;
+        std::string why;
+        if (!sl.lang_guard.check_window(
+                out_.data(), 0, emit_a, a, max_emit, o.eos_ids,
+                [&](int miss, const uint32_t* allow_mask, size_t,
+                    const basalt::kernels::MthrSpec* mthr, int32_t& t) {
+                    const basalt::model::Result r = s.resample_row_mthr(miss, allow_mask, bias_ptr, mthr, t);
+                    if (!r.ok()) why = r.message;
+                    return r.ok();
+                },
+                why))
+            return failed(why.empty() ? "the lang policy draw failed" : why);
+    }
     if (sl.script_guard.on && script_vocab) {
         const int max_emit = (int) std::min<int64_t>(std::max<int64_t>(0, sl.max_new - sl.produced),
                                                      std::max<int64_t>(1, ctx - sl.p - 1));

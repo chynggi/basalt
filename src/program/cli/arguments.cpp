@@ -129,6 +129,10 @@ std::optional<int> parse_options(int argc, char** argv, CommonOptions& o, const 
             else if (v == "off") o.script_filter = basalt::program::CommonOptions::ScriptFilter::off;
             else { basalt::log::error("basalt", "--script-filter: auto, ban-cjk or off"); return 2; }
         }
+        else if (a == "--lang-policy-dir") o.lang_policy_dir = next("--lang-policy-dir");
+        else if (a == "--lang-profile") o.lang_profile = next("--lang-profile");
+        else if (a == "--lang-mthr") o.lang_mthr = std::strtof(next("--lang-mthr"), nullptr);
+        else if (a == "--lang-margin") o.lang_margin = std::strtof(next("--lang-margin"), nullptr);
         else if (a == "--more-samplers") {
             const std::string v = next("--more-samplers");
             if (v != "on" && v != "off") { basalt::log::error("basalt", "--more-samplers: on or off"); return 2; }

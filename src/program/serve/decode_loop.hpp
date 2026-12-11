@@ -138,6 +138,22 @@ Flow Request::decode_loop(B& b) {
             a = b.accept_drafts(T);
         }
         int emit_a = a;   // last row whose pick is emitted (< e0 if grammar hits a dead end on row e0)
+        if (lang_guard.on && ppl == nullptr) {
+            const int max_emit = e0 + (int) std::max<int64_t>(0, max_new - produced_n);
+            const float* bias_ptr = (req_bias_present && req_bias.size() == (size_t) runtime_.n_vocab)
+                                        ? req_bias.data()
+                                        : nullptr;
+            if (!lang_guard.check_window(
+                    outv.data(), e0, emit_a, a, max_emit, eos_ids,
+                    [&](int miss, const uint32_t* allow_mask, size_t n_words,
+                        const basalt::kernels::MthrSpec* mthr, int32_t& t) {
+                        return b.resample_row_mthr(miss, p, allow_mask, n_words, bias_ptr, mthr, t, runtime_.err);
+                    },
+                    runtime_.err)) {
+                std::printf("ERR %s\n", runtime_.err.empty() ? "the lang policy draw failed" : runtime_.err.c_str());
+                return Flow::error;
+            }
+        }
         if (script_guard.on && ppl == nullptr && runtime_.script_vocab) {
             const int max_emit = e0 + (int) std::max<int64_t>(0, max_new - produced_n);
             if (!script_guard.check_window(

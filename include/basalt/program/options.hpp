@@ -84,6 +84,13 @@ struct CommonOptions {
     /// scripts absent from the prompt with adaptive unlock; ban-cjk: hard -inf ban on CJK/Hangul.
     enum class ScriptFilter : uint8_t { off = 0, auto_mode = 1, ban_cjk = 2 };
     ScriptFilter script_filter = ScriptFilter::off;
+    /// --lang-policy-dir DIR: directory of compiled `.q4lp` UTF-8 byte-level DFA tables (0-weight cross-script guard).
+    /// --lang-profile NAME: default profile (e.g. off, ko, ko-cjk, en, ja, ru, zh-Hans, zh-Hant); overridable per request.
+    /// --lang-mthr DELTA / --lang-margin M: Margin-Aware MTHR GPU boost parameters (delta=0 disables MTHR).
+    std::string lang_policy_dir;
+    std::string lang_profile = "off";
+    float lang_mthr = 2.0f;
+    float lang_margin = 0.5f;
     /// --more-samplers on|off: --serve takes a request's tfs, typ, top_a, xtc, dyna and sm keys.  Off (the default)
     /// a request that sets one of them to more than off is refused, naming the flag.
     bool more_samplers = false;

@@ -943,6 +943,7 @@ if(PEER_ADA)
     src/kernels/cuda/quantize_act.cu
     src/kernels/cuda/wait_abort.cu
     src/kernels/cuda/sampler.cu
+    src/kernels/cuda/lang_mask.cu
     src/kernels/cuda/elementwise.cu
     src/models/deepseek41/prefill_ffn.cu   # swiglu_split_clamped: the activation of DeepSeek's peer prompt share
     src/models/hy4flash/kernels/ops.cu     # swiglu_split_clamped: the activation of Hy4-flash's peer prompt share
@@ -956,6 +957,7 @@ endif()
 add_library(kernels STATIC src/kernels/cuda/quantize_act.cu
                         src/kernels/cuda/expert_plan.cu
                         src/kernels/cuda/sampler.cu
+                        src/kernels/cuda/lang_mask.cu
                         src/kernels/cuda/logprobs.cu
                         src/kernels/cuda/elementwise.cu
                         src/kernels/cuda/bf16_gemv.cu
@@ -1274,9 +1276,19 @@ target_include_directories(trace_recorder PUBLIC include)
 target_link_libraries(trace_recorder PRIVATE warnings platform Threads::Threads)
 # the GBNF grammar engine and the JSON-schema and tool-call grammar builders (CPU only, no engine dependency)
 add_library(grammar STATIC src/program/grammar/grammar.cpp src/program/grammar/schema.cpp src/program/grammar/json_schema.cpp
-            src/program/grammar/schema_convert.cpp src/program/grammar/guard.cpp src/program/script_guard.cpp)
+            src/program/grammar/schema_convert.cpp src/program/grammar/guard.cpp src/program/script_guard.cpp
+            src/program/lang_policy.cpp)
 target_include_directories(grammar PUBLIC include)
 target_link_libraries(grammar PRIVATE warnings)
+
+# .q4lp v4 UTF-8 byte-DFA table compiler driven by tools/compile_q4lp.py (CPU only)
+add_executable(basalt-q4lp tools/basalt_q4lp.cpp)
+target_link_libraries(basalt-q4lp PRIVATE grammar warnings)
+if(BUILD_TESTING)
+  add_executable(lang_policy_test tests/program/lang_policy_test.cpp)
+  target_link_libraries(lang_policy_test PRIVATE grammar kernels warnings CUDA::cudart)
+  add_test(NAME lang_policy_test COMMAND lang_policy_test)
+endif()
 
 # the C++ byte-level BPE tokenizer the engine runs on request text (CPU only)
 add_library(tokenizer STATIC src/program/tokenizer/bpe.cpp

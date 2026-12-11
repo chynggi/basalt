@@ -10,6 +10,7 @@
 #include "basalt/core/decode_host_timing.hpp"
 #include "basalt/core/window_parts.hpp"
 #include "basalt/kernels/cpu/pool.hpp"
+#include "basalt/kernels/lang_mask.hpp"
 #include "basalt/kernels/sampler.hpp"
 #include "basalt/model/multi_gpu.hpp"
 #include "basalt/model/peer_hooks.hpp"
@@ -303,6 +304,13 @@ public:
     /// (`(n_vocab + 31) / 32` words; bit 0 bans) and optional per-token `bias` (`n_vocab` floats, overriding the
     /// session's active logit bias for this draw; pass `nullptr` to keep it).
     virtual Result resample_row(int row, const uint32_t* allow_mask, const float* bias, int32_t& token) { (void) row; (void) allow_mask; (void) bias; (void) token; return {Status::NotImplemented, "this model cannot draw again"}; }
+    /// Draws row `row` again under `allow_mask`, optional `bias`, and optional GPU Margin-Aware MTHR (`mthr`).
+    /// Models that do not override this fall back to plain `resample_row(row, allow_mask, bias, token)`.
+    virtual Result resample_row_mthr(int row, const uint32_t* allow_mask, const float* bias,
+                                     const basalt::kernels::MthrSpec* mthr, int32_t& token) {
+        (void) mthr;
+        return resample_row(row, allow_mask, bias, token);
+    }
     /// The rows a decode window may hold; 1 when the session drafts nothing.
     virtual int max_window() const { return 1; }
     /// The rows a teacher-forced verify window (ppl= / score=) may hold, including all rows copy_logits() can read;

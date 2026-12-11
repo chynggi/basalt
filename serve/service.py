@@ -28,6 +28,7 @@ from serve.util.text import Detokenizer, StopMatcher, control_literals, stop_str
 from serve.engine.image_source import USAGE as IMAGE_USAGE, VIDEO as VIDEO_KIND, ImageRefused, ImageSources
 from serve.engine.vision import IMAGE_WAITING_BYTES, VIDEO_MAX_TOKENS, VIDEO_REQUEST_BYTES, Vision
 from serve.api.grammar import grammar_spec, unenforced
+from serve.api.lang_policy import resolve_lang_sampling
 from serve.config import more_samplers_on
 from serve.api.logprobs import REQUEST_KEY as LOGPROBS_KEY, Channels as LogprobChannels, entry as logprob_entry
 from serve.config import GRAMMAR_DEFAULT
@@ -253,6 +254,8 @@ class Service:
         self.allowed_hosts: list[str] = []
         self.host_names: set[str] = set(LOOPBACK_NAMES)
         self.status = {"busy": False, "queued": 0}      # what the model is doing now
+        self.lang_policy_dir: str = ""                  # --lang-policy-dir when configured on the engine
+        self.default_lang_profile: str = "off"          # --lang-profile default ("off", "auto", or profile name)
         self.rate = collections.deque(maxlen=RATE_SAMPLES)   # (time, generated) samples
         # parallel mode: each running request's own status and rate window; self.status shows the newest
         self.live_reqs: dict[int, tuple[dict, collections.deque]] = {}
@@ -1728,6 +1731,31 @@ class Service:
         budget_asked = budget           # the request's own budget, before the answer room
         budget_req = sampling
         budget_ready = False
+        if self.lang_policy_dir:
+            _user_txt = ""
+            for _m in reversed(messages or ()):
+                if isinstance(_m, dict) and _m.get("role") == "user":
+                    _c = _m.get("content")
+                    if isinstance(_c, str):
+                        _user_txt = _c
+                    elif hasattr(_c, "parts"):
+                        _user_txt = "\n".join(str(p) for p in _c.parts)
+                    elif isinstance(_c, list):
+                        _user_txt = "\n".join(
+                            str(p.get("text", "")) for p in _c
+                            if isinstance(p, dict) and p.get("type") in ("text", "input_text")
+                        )
+                    if _user_txt:
+                        break
+            sampling = resolve_lang_sampling(
+                sampling,
+                default_profile=self.default_lang_profile,
+                policy_dir=self.lang_policy_dir,
+                tok=self.tok,
+                user_text=_user_txt,
+                thinking=bool(thinking),
+                has_tools=bool(tools),
+            )
         sampling = self.with_defaults(sampling)
         parser = self.dialect.parser(thinking, tools, stream_tools=stream_tools)
         detok, n, finish = Detokenizer(self.tok, self.marks), 0, "length"

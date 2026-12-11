@@ -663,3 +663,21 @@ Redistribution and use in source and binary forms, with or without modification,
 * Neither the name “Markdown” nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 
 This software is provided by the copyright holders and contributors “as is” and any express or implied warranties, including, but not limited to, the implied warranties of merchantability and fitness for a particular purpose are disclaimed. In no event shall the copyright owner or contributors be liable for any direct, indirect, incidental, special, exemplary, or consequential damages (including, but not limited to, procurement of substitute goods or services; loss of use, data, or profits; or business interruption) however caused and on any theory of liability, whether in contract, strict liability, or tort (including negligence or otherwise) arising in any way out of the use of this software, even if advised of the possibility of such damage.
+
+================================================================================
+qwen4-35B-lang-output (UTF-8 byte-level DFA, CH_TOOL, Margin-Aware MTHR)
+https://github.com/Burntgogi/qwen4-35B-lang-output
+License: Apache-2.0
+================================================================================
+Portions of include/basalt/program/lang_policy.hpp, src/program/lang_policy.cpp,
+include/basalt/kernels/lang_mask.hpp, src/kernels/cuda/lang_mask.cu,
+tools/compile_q4lp.py, and serve/api/lang_policy.py are adapted from
+Burntgogi/qwen4-35B-lang-output under the Apache License, Version 2.0.
+
+================================================================================
+Unicode Character Database (UCD 17.0.0)
+https://www.unicode.org/Public/17.0.0/ucd/
+License: Unicode License v3 (https://www.unicode.org/license.txt)
+================================================================================
+data/ucd17/PropertyValueAliases.txt, Scripts.txt, and ScriptExtensions.txt are
+distributed under the Unicode License v3.

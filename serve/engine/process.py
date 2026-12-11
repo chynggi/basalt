@@ -1145,8 +1145,22 @@ class ProcessEngine:
         rk = f" reply={int(reply)}" if _number(reply) and int(reply) > 0 else ""   # the ids past it are the reply so far
         sf_mode = sampling.get("script_filter")
         sfk = f" script_filter={sf_mode}" if sf_mode in ("off", "auto", "ban-cjk") else ""
+        lp = sampling.get("lang_profile")
+        lpk = f" lang_profile={lp}" if isinstance(lp, str) and lp and " " not in lp else ""
+        lm = sampling.get("lang_mthr")
+        if _number(lm) and float(lm) >= 0.0:
+            lpk += f" lang_mthr={float(lm)!r}"
+        lmg = sampling.get("lang_margin")
+        if _number(lmg):
+            lpk += f" lang_margin={float(lmg)!r}"
+        la = sampling.get("lang_allow")
+        if isinstance(la, str) and la and " " not in la:
+            lpk += f" lang_allow={la}"
+        lt = sampling.get("lang_tool")
+        if isinstance(lt, str) and lt and " " not in lt:
+            lpk += f" lang_tool={lt}"
         return keys + ProcessEngine.projection_key(sampling) + bias_key(sampling.get(BIAS_KEY)) \
-            + gram + gp + rk + sfk + logprobs_key(sampling.get(LOGPROBS_KEY))
+            + gram + gp + rk + sfk + lpk + logprobs_key(sampling.get(LOGPROBS_KEY))
 
     @staticmethod
     def projection_key(sampling: dict) -> str:
