@@ -171,6 +171,7 @@ public:
     void at_exit();
     basalt::program::serve::LookupCounts lookup_counts();
     bool expert_map(int64_t& total, std::vector<uint8_t>& homes, std::vector<uint32_t>& routed);
+    std::vector<uint32_t> tally_now_, tally_prev_;   ///< expert_map: the zero-doorbell windows' routed counts, now and at the last map
     int serve();
     int init();
     int init_slots();
@@ -404,7 +405,7 @@ private:
     int64_t chunk_full{};
     int64_t kKvGrowCells{};
     static constexpr int64_t kKvWindowCells = 2* basalt::kernels::kVerifySegMaxT + 64;   // a decoding session's next window
-    static constexpr int64_t kPeerTakeCells = 32768;   // a fit backing this many new cells hands its experts to the peer
+    static constexpr int64_t kReadCells = 32768;   // a fit backing this many new cells is a prompt read's, not a window's growth
     int64_t kv_moves{};
     std::optional<int64_t> repro_kv_budget_;
     std::atomic<uint64_t> repro_prompt_bytes_{0};   // own scratch can be allocated by a prompt worker
