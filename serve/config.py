@@ -538,8 +538,8 @@ def checked_sampling(req: dict) -> None:
     if rd is not None and rd is not False and not (_num(rd) and 0 <= rd <= 1):
         raise ValueError(f"relaxed_drafting: expected false or a number 0..1, not {rd!r}")
     sf_mode = req.get("script_filter")
-    if sf_mode is not None and sf_mode not in ("off", "auto", "ban-cjk"):
-        raise ValueError(f"script_filter: expected 'off', 'auto', or 'ban-cjk', not {sf_mode!r}")
+    if sf_mode is not None and sf_mode not in ("off", "auto", "ban-cjk", "ban-latin"):
+        raise ValueError(f"script_filter: expected 'off', 'auto', 'ban-cjk' or 'ban-latin', not {sf_mode!r}")
     from serve.api.lang_policy import validate_lang_fields
     validate_lang_fields(req)
     m = req.get("mirostat")

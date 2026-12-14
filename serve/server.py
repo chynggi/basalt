@@ -15,6 +15,7 @@ import faulthandler
 import json
 import math
 import os
+import secrets
 import signal
 import sys
 import threading
@@ -51,7 +52,8 @@ from serve.security import (LOOPBACK_NAMES, allowed_hosts_of, api_key_from_file,
                             exposed_without_key, lan_addresses, origins_of, url_host)
 from serve.router import Router  # noqa: E402
 from serve.startup import Registry, Shared  # noqa: E402
-from serve.service import Service, meminfo_mib  # noqa: E402
+from serve.service_sleep import meminfo_mib  # noqa: E402
+from serve.service import Service  # noqa: E402
 from serve.engine.progress import load_progress                             # noqa: E402
 from serve.util.logbuf import ColorStream, LogBuffer, TeeStream, tail_file  # noqa: E402
 from serve.util.loglevel import ERR, WARN, LevelReader                     # noqa: E402
@@ -184,6 +186,7 @@ def replica_configs(cfg: dict) -> list[dict]:
     """Give each replica its own CUDA view, engine log and disk conversation cache."""
     if "pool_plans" not in cfg:
         return [cfg]
+    share = f"pool-{os.getpid()}-{secrets.token_hex(6)}"
     replicas = []
     for plan in cfg["pool_plans"]:
         card = plan["cards"][0]
@@ -194,6 +197,7 @@ def replica_configs(cfg: dict) -> list[dict]:
         if where:
             args += ["--conversation-cache-dir", str(Path(where) / suffix)]
         replicas.append({**cfg, "gpu": plan["devices"], "gpu_smi": [card["smi"]], "args": args,
+                         "ram_table_share": share,
                          "log": str(log.with_stem(f"{log.stem}-{suffix}")),
                          "start_lines": plan.get("notes") or [],
                          "items": [*cfg["items"], f"pool replica {suffix}"]})
