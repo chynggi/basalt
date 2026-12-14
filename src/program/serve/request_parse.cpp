@@ -64,6 +64,11 @@ Flow Request::parse() {
     req_logprobs = -1;   // logprobs=K (0..20): each sent pick's log probability and the row's K likeliest tokens
     req_clip = 0;   // clip=1 (GENT): max_new is a cap, cut to the room the context leaves after the prompt
     auto req_script_filter = runtime_.o.script_filter;
+    std::string req_lang_profile = runtime_.o.lang_profile;
+    float req_lang_mthr = runtime_.o.lang_mthr;
+    float req_lang_margin = runtime_.o.lang_margin;
+    std::string req_lang_allow_csv;
+    std::string req_lang_tool_csv;
     if (endp != nullptr) {   // GENI takes the same keys (image requests were always greedy); its
                              // embedding file path is the first token without an =
         for (;;) {
@@ -85,6 +90,11 @@ Flow Request::parse() {
                 else if (val == "ban-cjk") req_script_filter = basalt::program::CommonOptions::ScriptFilter::ban_cjk;
                 else { std::printf("ERR script_filter: expected off, auto, or ban-cjk\n"); return Flow::next; }
             }
+            else if (key == "lang_profile") req_lang_profile = tok.substr(eq + 1);
+            else if (key == "lang_mthr") req_lang_mthr = fv;
+            else if (key == "lang_margin") req_lang_margin = fv;
+            else if (key == "lang_allow") req_lang_allow_csv = tok.substr(eq + 1);
+            else if (key == "lang_tool") req_lang_tool_csv = tok.substr(eq + 1);
             else if (key == "reply") req_reply = std::atoll(tok.c_str() + eq + 1);
             else if (key == "gprompt") req_gprompt = std::atoll(tok.c_str() + eq + 1);
             else if (key == "cvec") req_cvec = std::atoi(tok.c_str() + eq + 1);
@@ -282,8 +292,34 @@ Flow Request::parse() {
             }
         }
     }
-    script_guard.begin(req_script_filter, runtime_.script_vocab.get(), ids.data() + sg_start, ids.size() - sg_start,
-                       sys_scripts);
+    lang_guard.reset();
+    if (!req_lang_profile.empty() && req_lang_profile != "off" && req_lang_profile != "auto") {
+        if (!runtime_.lang_policy_bank || runtime_.lang_policy_bank->empty()) {
+            basalt::log::warn("basalt lang", "lang_profile=%s requested but --lang-policy-dir is not loaded; ignored",
+                              req_lang_profile.c_str());
+        } else {
+            auto pol = runtime_.lang_policy_bank->get(req_lang_profile);
+            if (!pol) {
+                std::printf("ERR lang_profile: unknown profile '%s'\n", req_lang_profile.c_str());
+                return Flow::next;
+            }
+            std::vector<uint32_t> allow_ids;
+            if (!req_lang_allow_csv.empty())
+                basalt::program::parse_lang_allow_csv(req_lang_allow_csv, (uint32_t) runtime_.n_vocab, allow_ids);
+            basalt::program::LangToolTokens tool_toks{};
+            if (!req_lang_tool_csv.empty())
+                basalt::program::parse_lang_tool_csv(req_lang_tool_csv, (uint32_t) runtime_.n_vocab, tool_toks);
+            const float delta = (std::isfinite(req_lang_mthr) && req_lang_mthr >= 0.0f) ? req_lang_mthr : 0.0f;
+            const float margin = std::isfinite(req_lang_margin) ? req_lang_margin : 0.5f;
+            lang_guard.begin(std::move(pol), delta, margin, std::move(allow_ids), tool_toks);
+        }
+    }
+    if (lang_guard.on) {
+        script_guard.on = false;   // UTF-8 byte DFA LangPolicyGuard supersedes legacy ScriptGuard
+    } else {
+        script_guard.begin(req_script_filter, runtime_.script_vocab.get(), ids.data() + sg_start, ids.size() - sg_start,
+                           sys_scripts);
+    }
 
     grammar_resamples = 0;
     grammar_dead = false;

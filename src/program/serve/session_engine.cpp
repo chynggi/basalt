@@ -83,6 +83,25 @@ int SessionRuntime::init_before_input() {
         }
         if (!sv->empty()) script_vocab = std::move(sv);
     }
+    if (!o.lang_policy_dir.empty()) {
+        auto bank = std::make_shared<basalt::program::LangPolicyBank>();
+        std::string lerr;
+        const size_t n_pol = bank->load_dir(o.lang_policy_dir, (uint32_t) n_vocab, lerr);
+        if (!lerr.empty()) {
+            basalt::log::error("basalt serve", "--lang-policy-dir: %s", lerr.c_str());
+            return 2;
+        }
+        if (n_pol == 0) {
+            basalt::log::warn("basalt serve", "--lang-policy-dir %s: no .q4lp tables found",
+                              o.lang_policy_dir.c_str());
+        } else {
+            std::string names;
+            for (const std::string& p : bank->profile_names()) names += (names.empty() ? "" : ",") + p;
+            basalt::log::info("basalt serve", "lang policy: loaded %zu .q4lp tables (%s), default=%s, mthr=%.2f, margin=%.2f",
+                              n_pol, names.c_str(), o.lang_profile.c_str(), o.lang_mthr, o.lang_margin);
+            lang_policy_bank = std::move(bank);
+        }
+    }
     return 0;
 }
 

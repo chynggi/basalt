@@ -132,6 +132,10 @@ std::optional<int> store_flag(const model::FlagRow& row, const model::FlagValue&
                           : text == "ban-cjk" ? CommonOptions::ScriptFilter::ban_cjk
                                               : CommonOptions::ScriptFilter::off;
         break;
+    case Flag::lang_policy_dir: o.lang_policy_dir = text; break;
+    case Flag::lang_profile: o.lang_profile = text; break;
+    case Flag::lang_mthr: o.lang_mthr = (float) v.real; break;
+    case Flag::lang_margin: o.lang_margin = (float) v.real; break;
     case Flag::more_samplers: o.more_samplers = text == "on"; break;
     case Flag::kv_pool: {
         const std::string value = args.next(row.name);

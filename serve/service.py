@@ -11,6 +11,7 @@ from typing import Iterator
 
 from serve.engine.errors import EngineDied, EngineError, EngineSilent, ModelBusy
 from serve.api.grammar import GPROMPT_KEY, REQUEST_KEY as GRAMMAR_KEY
+from serve.api.lang_policy import resolve_lang_sampling
 from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY
 from serve.frontend import Event, OutputParser, ends_in_a_quote, forced_call
 from serve.util import vram
@@ -187,6 +188,35 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceCore
         budget_asked = budget           # the request's own budget, before the answer room
         budget_req = sampling
         budget_ready = False
+        if self.lang_policy_dir:
+            _user_txt = ""
+            _raw_msgs = (sampling or {}).get("messages") or (sampling or {}).get("input")
+            if isinstance(_raw_msgs, str):
+                _user_txt = _raw_msgs
+            elif isinstance(_raw_msgs, list):
+                for _m in reversed(_raw_msgs):
+                    if isinstance(_m, dict) and _m.get("role") == "user":
+                        _c = _m.get("content")
+                        if isinstance(_c, str):
+                            _user_txt = _c
+                        elif hasattr(_c, "parts"):
+                            _user_txt = "\n".join(str(p) for p in _c.parts)
+                        elif isinstance(_c, list):
+                            _user_txt = "\n".join(
+                                str(p.get("text", "")) for p in _c
+                                if isinstance(p, dict) and p.get("type") in ("text", "input_text")
+                            )
+                        if _user_txt:
+                            break
+            sampling = resolve_lang_sampling(
+                sampling,
+                default_profile=self.default_lang_profile,
+                policy_dir=self.lang_policy_dir,
+                tok=self.tok,
+                user_text=_user_txt,
+                thinking=bool(thinking),
+                has_tools=bool(tools),
+            )
         sampling = self.with_defaults(sampling)
         parser = self.dialect.parser(thinking, tools, stream_tools=stream_tools)
         declared = [t.get("name") for t in tools or [] if t.get("name")]

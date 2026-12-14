@@ -226,6 +226,12 @@ public:
     int tree_acc_ = -1;
     bool grammar_mutated_ = false;
     bool resample_row(int row, int64_t, const uint32_t* allow_mask, size_t, const float* bias, int32_t& tok, std::string& e);
+    bool resample_row_mthr(int row, int64_t, const uint32_t* allow_mask, size_t, const float* bias,
+                           const basalt::kernels::MthrSpec* mthr, int32_t& tok, std::string& e) {
+        const basalt::model::Result r = rt_.session().resample_row_mthr(row, allow_mask, bias, mthr, tok);
+        if (!r.ok()) e = r.message;
+        return r.ok();
+    }
     bool copy_logits(int row, float* out) { return rt_.session().copy_logits(row, out).ok(); }
     bool row_logprobs(int row0, int n, const int32_t* picks, int top, float* out) {
         return rt_.session().row_logprobs(row0, n, picks, top, out).ok();

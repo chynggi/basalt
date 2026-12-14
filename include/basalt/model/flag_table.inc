@@ -1,5 +1,5 @@
 // Written by tools/flags/gen.py from data/flags.toml: edit the table and run it again.
-// table sha256 c0adbbe8bc8842ac9ea389b7f22ea72d8eb566ef5f128c780a566e4537a13683
+// table sha256 21cee6471037004e500ec7c7e92bdc9ca9ade3766b0b5aaa50ddb631b3ae93bd
 // models sha256 27409313a9addd8fc6878fe9d43672ffdec8bb84d9696dfe6da0c7adc59bfab1
 //
 // BASALT_FLAG(id, name, kind, common, eq, models, min_models, min, choices, error, area)
@@ -84,6 +84,10 @@ BASALT_FLAG(kv_ram_mib, "--kv-ram-mib", I64, false, false, 0x1, 0x1ff, 64, "", "
 BASALT_FLAG(kv_resident, "--kv-resident", I64, false, false, 0xd, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(kv_ssd, "--kv-ssd", Switch, false, false, 0x1, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(kv_ssd_dir, "--kv-ssd-dir", String, false, false, 0x1, 0x0, 0, "", "", "basalt")
+BASALT_FLAG(lang_margin, "--lang-margin", F64, true, false, 0x0, 0x0, 0, "", "", "basalt")
+BASALT_FLAG(lang_mthr, "--lang-mthr", F64, true, false, 0x0, 0x0, 0, "", "", "basalt")
+BASALT_FLAG(lang_policy_dir, "--lang-policy-dir", String, true, false, 0x0, 0x0, 0, "", "", "basalt")
+BASALT_FLAG(lang_profile, "--lang-profile", String, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG_COMMAND(list_flags, "--list-flags")
 BASALT_FLAG(max_context, "--max-context", I64, true, false, 0x0, 0x0, 0, "", "", "basalt")
 BASALT_FLAG(max_new, "--max-new", I64, true, false, 0x0, 0x0, 0, "", "", "basalt")

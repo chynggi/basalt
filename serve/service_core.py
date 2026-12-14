@@ -308,6 +308,8 @@ class ServiceCore:
         self.allowed_hosts: list[str] = []
         self.host_names: set[str] = set(LOOPBACK_NAMES)
         self.status = {"busy": False, "queued": 0}      # what the model is doing now
+        self.lang_policy_dir: str = ""                  # --lang-policy-dir when configured on the engine
+        self.default_lang_profile: str = "off"          # --lang-profile default ("off", "auto", or profile name)
         self.rate = collections.deque(maxlen=RATE_SAMPLES)   # (time, generated) samples
         # parallel mode: each running request's own status and rate window; self.status shows the newest
         self.live_reqs: dict[int, tuple[dict, collections.deque]] = {}
