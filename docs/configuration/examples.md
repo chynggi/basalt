@@ -31,7 +31,7 @@ The whole model sits on the card; the context takes what the weights leave ([gui
 
 ## A low-VRAM card
 
-Like the first, with `"max-context": 65536`, `"kv": "q4_0"` and `"vram-reserve-mib": 1024`.
+Like the first, with `"max-context": 65536`, `"kv": "nvfp4"` and `"vram-reserve-mib": 1024`.
 
 ## 1M context or 6 parallel agents on 16 GB VRAM + 32 GB RAM (`--kv-ssd`)
 
