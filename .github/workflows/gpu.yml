@@ -1,0 +1,79 @@
+name: CUDA GPU tests
+
+# Set BASALT_GPU_RUNNER to the custom label of an isolated Blackwell runner
+# with the CUDA toolkit, a host compiler, CMake, Ninja, uv and bash on PATH.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+    inputs:
+      memory_pressure:
+        description: "Include tests that exhaust device memory and may fill system RAM"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: basalt-gpu
+  cancel-in-progress: false
+
+jobs:
+  parity:
+    if: github.ref == 'refs/heads/main' && vars.BASALT_GPU_RUNNER != ''
+    runs-on: [self-hosted, "${{ vars.BASALT_GPU_RUNNER }}"]
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+
+      - name: Configure all models
+        run: |
+          nvidia-smi --query-gpu=name,compute_cap,memory.total --format=csv
+          nvcc --version
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS=all -DBUILD_TESTING=ON
+
+      - name: Build with one job per physical core
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            jobs=$(powershell.exe -NoProfile -Command '(Get-CimInstance Win32_Processor | Measure-Object NumberOfCores -Sum).Sum' | tr -d '\r')
+          else
+            jobs=$(lscpu -p=socket,core | grep -v '^#' | sort -u | wc -l)
+          fi
+          [[ "$jobs" -gt 0 ]]
+          cmake --build build --parallel "$jobs"
+
+      - name: Run GPU tests serially
+        env:
+          MEMORY_PRESSURE: ${{ inputs.memory_pressure || false }}
+        run: |
+          exclude=()
+          if [[ "$MEMORY_PRESSURE" != true ]]; then
+            exclude=(-E '^(batch_graph_memory_test|ds41_vision_reserve_test)$')
+          fi
+          ctest --test-dir build -L '^gpu$' -j 1 --no-tests=error --timeout 600 \
+            --output-on-failure --output-junit gpu.xml "${exclude[@]}"
+
+      - name: Save GPU test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpu-tests-${{ github.sha }}
+          path: |
+            build/gpu.xml
+            build/Testing/Temporary/*.log
+          if-no-files-found: warn

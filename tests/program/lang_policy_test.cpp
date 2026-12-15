@@ -1,4 +1,8 @@
 // tests/program/lang_policy_test.cpp - unit tests for UTF-8 byte DFA, CH_TOOL, LangPolicyGuard, and GPU MTHR kernel.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
 #include <cuda_runtime.h>
 
 #include <cassert>

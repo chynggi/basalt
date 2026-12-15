@@ -104,7 +104,7 @@ target_link_libraries(basalt-q4lp PRIVATE grammar warnings)
 if(BUILD_TESTING)
   add_executable(lang_policy_test tests/program/lang_policy_test.cpp)
   target_link_libraries(lang_policy_test PRIVATE grammar kernels warnings CUDA::cudart)
-  add_test(NAME lang_policy_test COMMAND lang_policy_test)
+  basalt_gpu_test(NAME lang_policy_test COMMAND lang_policy_test)
 endif()
 
 # the C++ byte-level BPE tokenizer the engine runs on request text (CPU only)
