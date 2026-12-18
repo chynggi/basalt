@@ -18,4 +18,6 @@ __pycache__/
 # the GPU rounding kernels' shared libraries (build them from the .cu beside them)
 tools/convert/lib*_cuda.so
 tools/convert/*_cuda.dll
+tools/convert/*_cuda.exp
+tools/convert/*_cuda.lib
 /data/q4lp/

@@ -6,6 +6,7 @@
 #include "console_stats.hpp"
 #include "decode_gaps.hpp"
 #include "idle_expiry.hpp"
+#include "stay_awake_sync.hpp"
 #include "basalt/core/checkpoint_transfer.hpp"
 #include "basalt/core/conversation_cache.hpp"
 #include "basalt/core/conversation_prefault.hpp"
@@ -96,6 +97,25 @@ struct DecodeTiming {
     basalt::core::DecodeHostTiming::AdaptStats adapt0;
     int64_t rows{}, first_tokens{};
     double verify_ms{}, launch_ms{}, host_ms{}, emit_ms{};
+};
+
+// The stay-awake sync's steps over the Runtime's own state (stay_awake_sync.hpp): the predicate's flag, the asleep
+// flag and the guard itself.
+struct StayAwakeSyncSteps {
+    bool& enabled_flag;
+    bool& asleep_flag;
+    basalt::platform::StayAwake& guard;
+    bool enabled() const { return enabled_flag; }
+    bool asleep() const { return asleep_flag; }
+    void write_asleep(bool next) { asleep_flag = next; }
+    bool held() const { return static_cast<bool>(guard); }
+    void release() { guard.release(); }
+    bool acquire() {
+        guard = basalt::platform::StayAwake::acquire("Basalt serving on integrated GPU");
+        return static_cast<bool>(guard);
+    }
+    void granted() { basalt::log::info("basalt serve", "keeping the system and display awake while serving"); }
+    void refused() { basalt::log::warn("basalt serve", "stay-awake request refused: display sleep may stall serving"); }
 };
 
 // The server's state every model shares: its input, its requests' conversation chain, its slots.
@@ -196,6 +216,7 @@ public:
     virtual bool slots_share_cells() const { return true; }   // one slot's positional state can be copied to another
     /// Another slot's checkpoint (a decoding slot's too) can be copied into the request's slot: copy_from_slot with `at`.
     virtual bool slots_copy_checkpoints() const { return slots_share_cells(); }
+    virtual int64_t idle_copy_limit() const { return 0; }
     virtual bool slot_copy_possible(int, int64_t) { return true; }
     virtual bool slot0_solo() const = 0;   // slot 0 of the batch windows is the solo session
     virtual void enc_command(const std::string& cmd) = 0;
@@ -352,6 +373,9 @@ public:
     void wake_park_prefault();
     void run_park_prefault();
     basalt::core::RefusalEpisodes parking_refusals;
+    // park refusals grouped by the check that decided them, plus the two paths that never asked admission:
+    // refused= stays the total; these name which gate turned the capture away
+    basalt::core::ParkFigures park_figures;
     // the disk tier under it (--conversation-cache-dir): what leaves the session or the RAM cache is written there,
     // and a prompt that starts with a stored conversation reads it back, after a restart too
     basalt::core::ConversationStore disk{};
@@ -420,7 +444,8 @@ public:
     std::condition_variable in_cv{};
     std::deque<std::string> in_lines{};
     bool in_eof{};
-    std::atomic<bool> ram_stop{};
+    std::mutex ram_stop_mu{};
+    std::string ram_stop_reason{};
     uint64_t guard_floor{};
     uint64_t ready_avail{};
     uint64_t ready_footprint{};
@@ -460,6 +485,7 @@ public:
         // the request's grammar (the batch windows' form of the solo loop's `gguard`): the window's kept picks are
         // scanned, the first refused one is resampled under the mask, and the segment ends there
         std::unique_ptr<basalt::program::grammar::Guard> guard;
+        int64_t grammar_resamples = 0;
         basalt::program::ScriptGuard script_guard{};
         basalt::program::LangPolicyGuard lang_guard{};
         std::vector<float> bias;
@@ -549,6 +575,7 @@ public:
     void release_unheld_slots();
     /// The decode expert cache hit rate line of a request's summary.
     static void log_expert_counts(int64_t hits, int64_t lookups, int64_t offloaded);
+    static void log_grammar_counts(const basalt::program::grammar::Guard& g, int64_t resamples);
     // ---- idle conversations out of VRAM.  An idle conversation (a cached batch slot's, or the solo session's while
     // no request works there) keeps its KV in VRAM until the work beside it has run kParkAfterBusy seconds: the
     // expert-cache slots its cells hold have then cost that work about what moving it out and back costs, both
@@ -615,23 +642,14 @@ public:
                              basalt::platform::StayAwake::supported();
         sync_stay_awake();
     }
+    // the decisions live in stay_awake_sync.hpp over the steps above, so they can be tested without an engine
     void set_asleep(bool next) {
-        if (asleep == next) return;
-        asleep = next;
-        sync_stay_awake();
+        StayAwakeSyncSteps steps{stay_awake_enabled, asleep, stay_awake};
+        serve::set_asleep(steps, next);
     }
     void sync_stay_awake() {
-        if (!stay_awake_enabled) return;
-        if (asleep) {
-            stay_awake.release();
-            return;
-        }
-        if (stay_awake) return;
-        stay_awake = basalt::platform::StayAwake::acquire("Basalt serving on integrated GPU");
-        if (stay_awake)
-            basalt::log::info("basalt serve", "keeping the system and display awake while serving");
-        else
-            basalt::log::warn("basalt serve", "stay-awake request refused: display sleep may stall serving");
+        StayAwakeSyncSteps steps{stay_awake_enabled, asleep, stay_awake};
+        serve::sync_stay_awake(steps);
     }
     int admit_slot{};
     int solo_slot{};
@@ -653,6 +671,10 @@ public:
     std::vector<int64_t> cur{};
     int next_line_within(std::string& out, int ms);
     bool halted();
+    bool ram_stopped() {
+        std::lock_guard<std::mutex> lock(ram_stop_mu);
+        return !ram_stop_reason.empty();
+    }
     bool batch_on();
     bool try_next_line(std::string& out);
 };
