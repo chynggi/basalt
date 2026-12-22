@@ -63,6 +63,8 @@ bool g_kv_ssd = false;
 std::string g_kv_ssd_dir;
 int64_t g_kv_ram_mib = 2048;
 int64_t g_kv_ssd_ring_blocks = 1024;
+// The widest single-sequence window the run resolves KV for; main sized the streaming minimum for 8 (qsa_kv_resident_min).
+int g_kv_window_rows = 8;
 uint64_t g_kv_host_bytes = 0;
 std::string g_kv_disk_dir;
 // the elastic KV's floor (0: off)
@@ -163,7 +165,17 @@ bool qsa_ssd_stage_from_tier(const QsaState& st, const basalt::kernels::KvHostPo
 }
 void qsa_set_kv_disk_dir(const std::string& dir) { g_kv_disk_dir = dir; }
 const std::string& qsa_kv_disk_dir() { return g_kv_disk_dir; }
-int64_t qsa_kv_resident_min() { return 20480; }
+// main sized the streamed minimum for 8-row windows; the start sets the run's own width with the KV flags.
+void qsa_set_kv_window_rows(int rows) { g_kv_window_rows = rows > 0 ? rows : 8; }
+int qsa_kv_window_rows() { return g_kv_window_rows; }
+int64_t qsa_kv_resident_min_for_rows(int rows) {
+    // every block a window's resolves can name, as cells (kv_stream.hpp); main's 20,480 stays the floor, so a
+    // width-8 run sizes exactly as it did before the window widened.
+    const QsaShapes s = basalt::kernels::qsa_real_shapes();
+    const int64_t need = basalt::kernels::kv_stream_window_blocks(s, rows) * s.page_size;
+    return need > 20480 ? need : 20480;
+}
+int64_t qsa_kv_resident_min() { return qsa_kv_resident_min_for_rows(g_kv_window_rows); }
 uint64_t qsa_kv_host_bytes() { return g_kv_host_bytes; }
 
 uint64_t qsa_kv_floor_bytes(const ModelGeometry& g, int64_t max_cells, int64_t states, bool owns_rope, uint64_t gran, int64_t cells,
