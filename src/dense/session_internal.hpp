@@ -78,7 +78,7 @@ protected:
     // session's stream, each session draws from its own logits
 
     const char* batch_name() const override { return m_.o.arch.c_str(); }
-    bool batch_ready() const override { return max_window() <= kernels::kDecMaxT; }
+    bool batch_ready() const override { return max_window() <= kernels::kSegMaxT; }   // the segmented kernels' rows, not the verify window's
     int64_t batch_context() const override { return m_.o.max_context; }
     model::BatchShared& batch_shared() override { return m_.batch; }
     cudaStream_t batch_stream() const override { return st_.stream; }
@@ -104,7 +104,8 @@ public:
     Result encode_patches(const std::vector<float>& patches, int w, int h, std::vector<float>& rows) override;
 
     void images_done() override { m_.vision_detach(); }
-    Result prefill_embeddings(const float* rows, int n_rows, int64_t pos, model::ImageGrid image_grid) override;
+    Result prefill_embeddings(const float* rows, int n_rows, int64_t pos, model::ImageGrid image_grid,
+                              const model::PrefillCallbacks&) override;
 
     // The running state for the shared checkpoint transfer: the head {rope_delta, pos, tail_cell, valid} on the host,
     // then the regions the engine moves itself: the GDN state, the drafter's waiting row, and the block drafter's
@@ -135,6 +136,7 @@ public:
     Result kv_back(int64_t positions) override;
     void kv_trim(int64_t positions) override;
     std::string kv_pool_line() const override;
+    int kv_fits_after(int64_t positions, const ModelSession& freed) override;
     size_t cells_bytes(int64_t positions) const override;
     Result save_cells(std::vector<core::ConversationKv>& kv, int64_t positions) override;
     Result restore_cells(const std::vector<core::ConversationKv>& kv, int64_t positions) override;

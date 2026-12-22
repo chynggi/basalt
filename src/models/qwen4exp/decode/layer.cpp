@@ -11,6 +11,7 @@
 #include "basalt/models/qwen4exp/kernels/qsa.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q4.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_q8.hpp"
+#include "basalt/models/qwen4exp/kernels/kv_disk.hpp"
 #include "basalt/models/qwen4exp/kernels/kv_k8v5.hpp"
 #include "basalt/kernels/quantize_act.hpp"
 #include "basalt/models/qwen4exp/kernels/rope.hpp"
@@ -63,6 +64,7 @@ std::string g_kv_ssd_dir;
 int64_t g_kv_ram_mib = 2048;
 int64_t g_kv_ssd_ring_blocks = 1024;
 uint64_t g_kv_host_bytes = 0;
+std::string g_kv_disk_dir;
 // the elastic KV's floor (0: off)
 int64_t g_kv_elastic = 0;
 bool g_kv_lazy = false;
@@ -143,6 +145,7 @@ uint64_t kv_pool_bytes(const QsaShapes& s, int64_t pages, bool k8v5, bool hybrid
 }  // namespace
 
 void qsa_set_kv_resident(int64_t cells) { g_kv_resident = cells > 0 ? cells : 0; }
+int64_t qsa_kv_resident() { return g_kv_resident; }
 void qsa_set_kv_ssd(bool enabled, const std::string& dir, int64_t ram_mib, int64_t ring_blocks) {
     g_kv_ssd = enabled;
     g_kv_ssd_dir = dir;
@@ -158,6 +161,8 @@ bool qsa_ssd_stage_from_tier(const QsaState& st, const basalt::kernels::KvHostPo
     if (st.ssd_tier == nullptr) return true;
     return st.ssd_tier->stage_to_device(stage, n_blocks, stream);
 }
+void qsa_set_kv_disk_dir(const std::string& dir) { g_kv_disk_dir = dir; }
+const std::string& qsa_kv_disk_dir() { return g_kv_disk_dir; }
 int64_t qsa_kv_resident_min() { return 20480; }
 uint64_t qsa_kv_host_bytes() { return g_kv_host_bytes; }
 
@@ -206,6 +211,13 @@ uint64_t qsa_state_host_bytes(const ModelGeometry& g, int64_t max_cells, int64_t
                   : g_kv_q4   ? basalt::kernels::kKvQ4
                   : g_kv_int8 ? basalt::kernels::kKvInt8
                               : basalt::kernels::kKvF16;
+    if (!g_kv_disk_dir.empty() && p.mode == 1 && ring_cells == 0) {
+        // Per-layer page-locked circular host ring allocated by qsa_state_init. The shared KvDiskBacking buffers
+        // (pinned staging, pageable scale tables and I/O buffers, VRAM index scratch) are added once in memory_plan.
+        return (uint64_t) basalt::kernels::kKvDiskDefaultRingBlocks *
+                   basalt::kernels::kv_block_bytes(s, basalt::kernels::kKvInt8) +
+               4 * 256;
+    }
     return (uint64_t) p.pages * basalt::kernels::kv_block_bytes(s, fmt) + 4 * 256;
 }
 
@@ -234,7 +246,8 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
 }
 
 uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, QsaState& st,
-                        const QsaState* share_rope, int64_t ring_cells) {
+                        const QsaState* share_rope, int64_t ring_cells,
+                        basalt::kernels::KvDiskBacking* kv_disk, int kv_disk_layer) {
     const QsaShapes s = qsa_shapes(g);
     const KvPlan p = kv_plan(s, max_cells, ring_cells);
     const int64_t pages = p.pages;
@@ -492,8 +505,11 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
         return 0;   // the caller sees a zero byte count; a half-built state is worse than none
     }
     // KV streaming: the authoritative K/V of every cell, pinned and device-mapped, in the identity layout
-    // (or, with --kv-ssd on INT8 mode 1, a compact pinned write-ring + KvSsdTier RAM-L2/NVMe backing).
+    // (or, with --kv-ssd on INT8 mode 1, a compact pinned write-ring + KvSsdTier RAM-L2/NVMe backing;
+    // or a circular RAM ring when disk-backed INT8 KV is enabled).
     st.host = basalt::kernels::KvHostPools{};
+    st.kv_disk = nullptr;
+    st.kv_disk_layer = -1;
     if (p.mode == 1 && g_kv_ssd && st.kv_int8) {
         const int64_t ring_blocks = std::min<int64_t>(pages, g_kv_ssd_ring_blocks);
         const uint64_t rrows = (uint64_t) ring_blocks * s.n_head_kv * s.page_size;
@@ -550,8 +566,12 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
                               (long long) n_qsa, (long long) ring_blocks);
         }
     } else if (p.mode != 0) {
-        const uint64_t hrows = (uint64_t) pages * s.n_head_kv * s.page_size;
-        const uint64_t bytes = qsa_state_host_bytes(g, max_cells, ring_cells);
+        const bool disk_mode = (p.mode == 1 && kv_disk != nullptr && st.kv_int8 && !st.kv_q4 && !st.kv_hybrid && !st.kv_k8v5);
+        const int64_t host_blocks = disk_mode ? kv_disk->ring_blocks() : pages;
+        const uint64_t hrows = (uint64_t) host_blocks * s.n_head_kv * s.page_size;
+        const uint64_t bytes = disk_mode
+            ? (uint64_t) host_blocks * basalt::kernels::kv_block_bytes(s, basalt::kernels::kKvInt8) + 4 * 256
+            : qsa_state_host_bytes(g, max_cells, ring_cells);
         uint8_t* h = nullptr;
         uint8_t* d = nullptr;
         if (cudaHostAlloc((void**) &h, bytes, cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess ||
@@ -579,6 +599,22 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
             st.host.v_q = hc.take<int8_t>(hrows * s.head_dim);
             st.host.k_scale = hc.take<uint16_t>(hrows * (s.head_dim / basalt::kernels::KV_Q8_GROUP));
             st.host.v_scale = hc.take<uint16_t>(hrows * (s.head_dim / basalt::kernels::KV_Q8_GROUP));
+            if (disk_mode) {
+                st.host.ring_blocks = host_blocks;
+                Cursor hh{h};
+                int8_t* h_kq = hh.take<int8_t>(hrows * s.head_dim);
+                int8_t* h_vq = hh.take<int8_t>(hrows * s.head_dim);
+                uint16_t* h_ks = hh.take<uint16_t>(hrows * (s.head_dim / basalt::kernels::KV_Q8_GROUP));
+                uint16_t* h_vs = hh.take<uint16_t>(hrows * (s.head_dim / basalt::kernels::KV_Q8_GROUP));
+                std::string kerr;
+                if (!kv_disk->register_layer(kv_disk_layer, h_kq, h_vq, h_ks, h_vs, kerr)) {
+                    basalt::log::error("basalt", "kv_disk: register_layer(%d): %s", kv_disk_layer, kerr.c_str());
+                    qsa_state_release(st);
+                    return 0;
+                }
+                st.kv_disk = kv_disk;
+                st.kv_disk_layer = kv_disk_layer;
+            }
         } else {
             st.host.k_pool = hc.take<uint16_t>(hrows * s.head_dim);
             st.host.v_pool = hc.take<uint16_t>(hrows * s.head_dim);
@@ -672,6 +708,7 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
         basalt::kernels::kv_stream_reset(st.map, stream);
         if (st.ssd_tier != nullptr) st.ssd_tier->reset();
     }
+    if (st.kv_disk != nullptr) st.kv_disk->rewind_blocks(st.kv_disk_layer, 0);
     cudaMemsetAsync(st.idx_tail, 0, (size_t) (s.idx_block - 1) * s.idx_dim * 4, cs);
     cudaMemsetAsync(st.idx_dead, 0, (size_t) s.idx_dim * 4, cs);
     // elastic: the pooled rows of the backed pages and the spare rows past them (mapping more zeroes the rest)
@@ -853,6 +890,12 @@ void qsa_kv_resolve(const QsaState& st, const ModelGeometry& g, const int32_t* i
     if (st.ssd_tier != nullptr) {
         basalt::kernels::kv_ssd_resolve(st.map, qsa_attn_pools(st), st.ssd_tier->dev(), ids, steps, n_q, cap,
                                         qsa_shapes(g), stream);
+        return;
+    }
+    if (st.kv_disk != nullptr) {
+        basalt::kernels::kv_stream_resolve_disk(st.map, qsa_attn_pools(st), st.host,
+                                                st.kv_disk->dev_for_layer(st.kv_disk_layer), st.kv_disk_layer, ids,
+                                                steps, n_q, cap, qsa_shapes(g), stream);
         return;
     }
     basalt::kernels::kv_stream_resolve(st.map, qsa_attn_pools(st), st.host, qsa_kv_format(st), ids, steps, n_q, cap,

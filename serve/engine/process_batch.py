@@ -144,7 +144,8 @@ class EngineBatch:
                         and not self.info.get("continuous")
                     if alone and left > 1 and any_slot:
                         solo_meets = meets()
-                        solo_slot = self.pick_slot(solo_meets, size(), session, pin_session, turns)
+                        solo_slot = self.pick_slot(solo_meets, size(), session, pin_session, turns,
+                                                   self.slot_hint(stamps))
                         if solo_slot is None:
                             alone = False
                         else:
@@ -211,6 +212,7 @@ class EngineBatch:
                             self._solo_kept(solo_slot, run_size, out[run0:], cancelled=cancel.is_set())
                             if solo_slot is not None:
                                 note(solo_slot)
+                                self.stamp_slot(stamps, solo_slot)
                             with self.slot_cv:
                                 self.slot_busy[reserved] = False
                                 self.slot_cv.notify_all()
@@ -246,7 +248,8 @@ class EngineBatch:
                                         self.admission.leave(ticket)
                                         ticket = None
                                     cur_meets = meets()
-                                    slot = self.pick_slot(cur_meets, size(), session, pin_session, turns)
+                                    slot = self.pick_slot(cur_meets, size(), session, pin_session, turns,
+                                                          self.slot_hint(stamps))
                                     if ticket is not None and slot is not None:
                                         busy_sessions = {self.slot_owner[b] for b in self.slot_order
                                                          if self.slot_busy[b] and b in self.slot_owner}
@@ -378,10 +381,12 @@ class EngineBatch:
                                 return
                             if held["gen"] == self.gen:
                                 # the engine holds a bounded number of prompts and newer requests' may have pushed this
-                                # one out while it waited: it is held again before the request asks again
-                                self._send(f"PFREE {handle}")
+                                # one out while it waited: it is held again before the request asks again, and before
+                                # the old handle goes, so a read of it that gave way waits for the new one
+                                old = handle
                                 handle, _ = self._hold_prompt(ids, embeddings)
                                 held["handle"] = handle
+                                self._send(f"PFREE {old}")
                             continue
                         cont = bool(self._ctl_result and self._ctl_result[1])
                         yielded_here = (not cont and self._yielded is not None and self._yielded[0] == slot
@@ -472,6 +477,7 @@ class EngineBatch:
                         self._hold(slot, size() + len(out) - gen0 - 1 if len(out) > gen0 else 0,
                                    cancelled=cancel.is_set())
                         note(slot)
+                        self.stamp_slot(stamps, slot)       # this request's next pass looks for its conversation here
                         again = (going_solo and f[3:4] == ["cancel"] and not cancel.is_set() and len(out) < cap_limit
                                  and not (out and out[-1] in self.eos_ids())
                                  and not (stop_soon is not None and stop_soon.is_set()))

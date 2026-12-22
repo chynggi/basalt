@@ -50,6 +50,18 @@ def engine_flags_of(engine_bin: str) -> set[str] | None:
     return flags
 
 
+def engine_build_of(engine_bin: str) -> dict | None:
+    """{"version": "0.10.0", "commit": "2b6848c5cb" or None} of the engine binary, as `--version` prints it
+    (v0.10.0 (2b6848c5cb); the version alone outside a git checkout); None when it cannot be run or says neither."""
+    try:
+        run = subprocess.run([engine_bin, "--version"], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    said = re.fullmatch(r"v(\S+)(?: \(([^()\s]+)\))?", run.stdout.strip()) if run.returncode == 0 else None
+    return {"version": said[1], "commit": said[2]} if said else None
+
+
 def server_options(ap: argparse.ArgumentParser) -> dict:
     """{name: action} of the server's own options under their names in the flag table (a switch's --no- form is not one),
     apart from --config."""
@@ -411,6 +423,9 @@ def check_engine_flags(words: list[str], known: set[str] | None, where: str) -> 
         if word in ("--gpu", "--gpu-mode", "--gpu-share"):
             raise ValueError(f"{where}: {word[2:]} is a server setting ({word}, or \"{word[2:]}\" in a model entry)")
         if known is not None and word.startswith("--") and word not in known:
+            models = flag_table.facts(ENGINE_FLAGS[word[2:]]).get("models") if word[2:] in ENGINE_FLAGS else None
+            if models:      # a flag of the table whose models this build left out (BASALT_MODELS)
+                raise ValueError(f"{where}: {word} is for {', '.join(models)}, which this engine build left out")
             raise ValueError(f"{where}: {word} is not an engine flag")
 
 
@@ -484,9 +499,12 @@ def start_items(file_words: list[str], cli_words: list[str], grammar: tuple[bool
     return items
 
 
-def slots_text(slots: int, per_slot: int, kv_pool: str) -> str:
+def slots_text(slots: int, per_slot: int, kv_pool: str, requested: int | None = None) -> str:
     """The startup slot line: the slots and the context each one can reach (the KV pool) or holds (--kv-pool full)."""
-    return f"slots {slots} \u00d7 {'' if kv_pool == 'full' else 'up to '}{per_slot} ctx"
+    line = f"slots {slots} \u00d7 {'' if kv_pool == 'full' else 'up to '}{per_slot} ctx"
+    if requested and requested > slots:
+        line += f" (requested --max-running {requested}, check KV capacity with --kv-pool {kv_pool})"
+    return line
 
 
 def with_spec(items: list[str], spec) -> list[str]:
@@ -671,6 +689,12 @@ def sampling_option(key: str):
 SAMPLING_NAMES = {"temperature": "temp", "presence_penalty": "pres", "frequency_penalty": "freq",
                   "repetition_penalty": "rep", "thinking_temperature": "think_temp"}   # the console's short names
 SAMPLING_OFF = {"min_p": 0, "presence_penalty": 0, "frequency_penalty": 0, "repetition_penalty": 1, "top_k": -1}
+
+
+def unfiltered_penalty(defaults: dict) -> bool:
+    return (defaults.get("repetition_penalty", 1) > 1 and defaults.get("penalty_last_n", 64) > 0
+            and defaults.get("temperature", 1) > 0 and defaults.get("top_k", 0) <= 0
+            and defaults.get("top_p", 1) == 1 and defaults.get("min_p", 0) == 0)
 
 
 def sampling_items(effective: dict) -> list[str]:

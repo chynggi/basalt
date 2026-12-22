@@ -111,6 +111,10 @@ bool valid(const QsaState& st, const Layout& l, int64_t upto, std::string& error
             return false;
         }
     }
+    if (st.kv_disk != nullptr) {
+        error = "conversation snapshot: disk-backed KV (--kv-disk) does not support conversation parking/restoration";
+        return false;
+    }
     if (upto < 0 || upto > st.max_cells || st.n_pages < 0 || l.cells / l.page_size > st.n_pages ||
         st.kv_mode < 0 || st.kv_mode > 2 || st.n_slots <= 0 ||
         (st.kv_mode == 0 && st.n_slots < st.n_pages) ||

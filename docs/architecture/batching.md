@@ -161,8 +161,10 @@ held already.
    `batch_name`, `batch_context`, `batch_shared`, `batch_stream`, `batch_reserve` (room for positions), `batch_stage` (rows'
    tokens and positions to the card, the launch bounds into the graph key), `batch_forward` (the layers over the segments and
    the head; false with an error when the window fails), `batch_take` (a segment's logits rows into its session, its
-   history) and `batch_draw` (its draws, queued). A model whose forward only launches is captured by the driver, a graph per
-   composition. A model whose host steers its forward between launches (Hy4 places its experts between per-layer graphs)
+   history) and `batch_draw` (its draws, queued). Two hooks are optional: `batch_draw_together` (a host check before the
+   takes) and `batch_draw_all` (every session's draw queued as one call after the takes, which then replaces the `batch_draw`
+   calls); both default to false, so a model that does not write them draws slot by slot. A model whose forward only launches
+   is captured by the driver, a graph per composition. A model whose host steers its forward between launches (Hy4 places its experts between per-layer graphs)
    returns false from `batch_captured`: the driver runs its forward directly every window and the model replays its own
    graphs of the stretches between. A session whose state the batch path does not cover yet returns false from
    `batch_ready`, and the batch's windows run in turn. `batch_end` (optional) runs once on every exit after `batch_stage`,
@@ -185,7 +187,7 @@ Every model batches through the shared driver and the shared rounds: no separate
   offset), segment table and per-layer KV addresses (`stage_batch`); `batch_forward` is the layer walk and the head over every
   row into `WindowScratch` (`batch_body`, keyed by launch shape alone via `batch_key_per_seg` and `batch_key_sessions` false);
   `batch_take` copies each segment's logits, MTP hidden and block-drafter rows into its session and updates bookkeeping;
-  `batch_draw` runs its sampler. The window scratch is the model's, shared by every session. A layer split runs its two cards'
+  `batch_draw` runs its sampler (or `batch_draw_all` once for the window). The window scratch is the model's, shared by every session. A layer split runs its two cards'
   graphs itself (`batch_captured` false: `forward_batch` keeps each card's shape-keyed graphs in its model's `BatchShared`).
   The block drafter's batched pass (`draft_batch`) stays the model's.
 - **Gemma 4** (`src/models/gemma4`) is on the driver. A window holds 16 rows a slot (`kRows`) up to 64 (`kBatchRows`); a pack with
@@ -214,7 +216,8 @@ How each model sits on the driver: its state, the kernels that read it, its cap 
 - **On the driver:** `batch_stage` stages every row's token and position, `batch_forward` runs the visits with each
   segment's caches, then the head over every row into the shared batch logits, and commits each session's drafter context
   from its rows of the shared tap; `batch_take` copies a segment's head rows into its session's logits; `batch_draw` samples
-  with the session's own sampler into its pinned picks. With experts on the CPU, `batch_stage` takes the CPU experts'
+  with the session's own sampler into its pinned picks; Mistral 5 draws a window of one row a slot in one wide sampler call
+  (`batch_draw_all`) when every slot samples a list longer than 64 and shares its settings but for the seed and draw index. With experts on the CPU, `batch_stage` takes the CPU experts'
   admission and `batch_end` gives it up at the driver's sync, withholding a window the CPU experts' abort interrupted.
 - **Shared:** the forward's row buffers and expert scratch, the prompt path (its chunk buffers) and the drafter's tap.
 
@@ -234,7 +237,7 @@ How each model sits on the driver: its state, the kernels that read it, its cap 
   pick and logits equal its solo window's.
 - **Checks:** both with the tier frozen and its size pinned (`--diag-tier-frozen --expert-cache N`): each running slot costs
   VRAM, so an unpinned tier holds fewer experts at more slots; a frozen tier never gives its slots to growing caches (a slot
-  the card cannot back waits for room). The serve check runs on one card: with a second card a
+  the card cannot back waits for room; Mistral 5 keeps every slot's state free at the start of a frozen tier, so none waits for that). The serve check runs on one card: with a second card a
   prompt's experts split between the cards by measured rates, so two engine starts can differ (in turn as well); together
   equals alone on two cards too.
 - **Experts:** one tier shared by every session. Most decode time goes to experts on the bus and in RAM, so the MoE caveat
@@ -273,9 +276,9 @@ How each model sits on the driver: its state, the kernels that read it, its cap 
   them and the others only advance their draft K/V. Between rounds the runtime backs each slot's next cells (a slot whose
   cells wait for a prompt read beside it sits the round out, `slot_ready`) and steps the adaptive tier. The runtime's own
   serving (prompt split, peer tier, conversation cache, the solo loop) stays its own.
-- **Cap:** 8 rows a slot (`kVerifySegMaxT`), up to 64 where the host plans a window's experts (`kVerifyHostMaxT`) and 256 with
-  every expert resident (`kVerifyMaxT`). `--max-running 1` with `--kv int8` is one slot (the batch identity
-  tool's reference).
+- **Cap:** Each slot contributes up to 16 rows (`kSegMaxT`) to a batch. A solo window can take up to 32 rows
+  (`kVerifySegMaxT`). A batch holds up to 64 rows with host planning (`kVerifyHostMaxT`) or 256 when every expert
+  is resident (`kVerifyMaxT`). The batch identity tool uses `--max-running 1` with `--kv int8` as its reference.
 - **Checks:** `--diag-batch-check` runs in the serving engine, where the slots exist; a slot reads the check's prompt
   through its own windows.
 - **Row invariance:** a window's CPU experts take a kernel by the window's row count, so a row's bits can depend on the
@@ -315,7 +318,7 @@ rows.
 - **Concurrent requests** each give the tokens they give alone, greedy: their rows' logits are bitwise the same, and verify
   keeps exactly the greedy tokens, whatever drafts a smaller row share left in the window.
 - **Sampling:** each session draws with its own sampler, counter and history, so a seeded request draws the same alone or
-  beside others.
+  beside others; in one wide call each row still takes its own seed and draw index, and its pick is the one its own call makes.
 - **No new defaults:** KV formats (fp8, 4-bit) stay opt-in; batching changes no flag's default.
 
 ## Tests and bench

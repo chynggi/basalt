@@ -34,7 +34,23 @@ using namespace verify_detail;
 // follow the two cards' memory bandwidth, taken only from a quarter of them.
 static bool g_gs_off = false;   // set by Verifier::gs_decide when the split does not pay
 
+// The peer's compute capability, read from the driver; false on a CUDA error, with *major/*minor zeroed.
+bool verify_detail::gdn_peer_supported(int dev, int* major, int* minor) {
+    int ccx = 0, ccy = 0;
+    if (cudaDeviceGetAttribute(&ccx, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess ||
+        cudaDeviceGetAttribute(&ccy, cudaDevAttrComputeCapabilityMinor, dev) != cudaSuccess) {
+        cudaGetLastError();
+        if (major != nullptr) *major = 0;
+        if (minor != nullptr) *minor = 0;
+        return false;
+    }
+    if (major != nullptr) *major = ccx;
+    if (minor != nullptr) *minor = ccy;
+    return verify_detail::gdn_peer_cc_supported(ccx, ccy);
+}
+
 static int gs_plan_bw(const ModelGeometry& g, int dev0, int dev1) {
+    if (!gdn_peer_supported(dev1)) return 0;
     return gdn_keep_heads(g, card_bandwidth(dev0), card_bandwidth(dev1));
 }
 
@@ -48,6 +64,15 @@ bool Verifier::gs_decide(const WeightTable& wt, const ModelGeometry& g, int dev0
                          int64_t displaced) {
     g_gs_off = false;
     if (dev1 < 0 || dev1 == dev0) return false;
+    // The GDN commit kernels are compiled for this build's architecture: a peer of another capability
+    // crashes in gdn_commit_layers, so the split is refused before it is armed.
+    int ccx = 0, ccy = 0;
+    if (!gdn_peer_supported(dev1, &ccx, &ccy)) {
+        if (ccx > 0)
+            basalt::log::info("basalt verify", "GDN mixer split: off (CUDA%d is sm_%d%d, GDN kernels run on %s only)",
+                              dev1, ccx, ccy, basalt::core::cuda_cc_name().c_str());
+        return false;
+    }
     const int nk0 = gs_plan_bw(g, dev0, dev1);
     if (nk0 == 0) return false;
     constexpr double kMissMsPerGB = 0.263;   // decode CPU-tier misses per window per GB of displaced experts
@@ -131,6 +156,11 @@ void Verifier::gs_init() {
     constexpr int kBlockCols = 256;
     const int nk0 = gs_plan(g, device_, dm_->pdev);
     if (nk0 == 0) return;
+    if (dm_rows_ > basalt::kernels::kDmMixMaxT) {   // the peer's mixer kernel holds kDmMixMaxT rows of a window
+        basalt::log::warn("basalt verify", "the GDN mixer stays whole on CUDA0: windows of up to %d rows pass the split's %d",
+                          dm_rows_, (int) basalt::kernels::kDmMixMaxT);
+        return;
+    }
     const GdnHeadSlice sl{HK, HV, S, nk0, HK - nk0};
     auto blocked = [](int t) { return t == 11 || t == 12 || t == 13 || t == 14 || t == 23; };   // 256-value blocks
     // every GDN layer's tensors, as the verify window reads them
