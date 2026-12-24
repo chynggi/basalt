@@ -3,7 +3,7 @@
 // search and the E4M3 rounding, the table read as float32 the way np.searchsorted reads it), so the output is
 // bit-identical to it.
 // Build (Linux): nvcc -O3 -fmad=false -arch=sm_120 --shared -fPIC -I../../include -o libmxfp8_cuda.so mxfp8_cuda.cu
-// Build (Windows): nvcc -O3 -fmad=false -arch=sm_120 --shared -I../../include -o libmxfp8_cuda.dll mxfp8_cuda.cu
+// Build (Windows): nvcc -O3 -fmad=false -arch=sm_120 --shared -I../../include -o mxfp8_cuda.dll mxfp8_cuda.cu
 #include "basalt/platform/export.hpp"
 
 #include <cuda_runtime.h>
