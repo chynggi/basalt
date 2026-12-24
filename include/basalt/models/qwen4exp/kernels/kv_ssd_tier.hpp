@@ -142,6 +142,9 @@ public:
     /// Read cumulative counters.
     KvSsdCounters counters() const;
 
+    /// The store's I/O path, for logs.
+    const char* io_backend() const { return store_.backend_name(); }
+
     /// Warm RAM L2 with a list of block IDs (MFlashKV §6.3 prefill warmup: blocks selected by the last ~512 prompt
     /// tokens are loaded from SSD into RAM L2 in one IoRing batch before decode starts).
     bool warm_blocks_host(const int32_t* block_ids, size_t count);

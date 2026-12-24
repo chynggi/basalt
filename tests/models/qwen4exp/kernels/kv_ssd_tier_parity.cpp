@@ -172,13 +172,8 @@ int main() {
         std::fprintf(stderr, "KvSsdTier::put_blocks_bulk_host failed\n");
         return 1;
     }
-#ifdef _WIN32
-    const char* ioring_str = tier.counters().using_ioring ? "YES" : "NO (IOCP fallback)";
-#else
-    const char* ioring_str = "NO (POSIX pread)";
-#endif
-    std::printf("KvSsdTier initialized (IoRing=%s, pre-registered=%s)\n",
-                ioring_str,
+    std::printf("KvSsdTier initialized (backend=%s, pre-registered=%s)\n",
+                tier.io_backend(),
                 tier.counters().ioring_registered ? "YES" : "NO");
 
     // Query + attention scratch & outputs

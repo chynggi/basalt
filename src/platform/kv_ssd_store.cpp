@@ -143,6 +143,14 @@ bool KvSsdStore::ioring_registered() const {
 #endif
 }
 
+const char* KvSsdStore::backend_name() const {
+#ifdef _WIN32
+    return using_ioring() ? "IoRing" : "IOCP";
+#else
+    return "POSIX pread";
+#endif
+}
+
 bool KvSsdStore::register_read_buffer(void* base_aligned, size_t bytes) {
     if (!is_open()) return false;
 #ifdef _WIN32

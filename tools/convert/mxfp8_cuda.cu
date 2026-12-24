@@ -2,17 +2,13 @@
 // One thread per 32-value group, the same arithmetic in the same order as the numpy reference (float64 for the scale
 // search and the E4M3 rounding, the table read as float32 the way np.searchsorted reads it), so the output is
 // bit-identical to it.
-// Build (Linux): nvcc -O3 -fmad=false -arch=sm_120 --shared -fPIC -o libmxfp8_cuda.so mxfp8_cuda.cu
-// Build (Windows): nvcc -O3 -fmad=false -arch=sm_120 --shared -o libmxfp8_cuda.dll mxfp8_cuda.cu
+// Build (Linux): nvcc -O3 -fmad=false -arch=sm_120 --shared -fPIC -I../../include -o libmxfp8_cuda.so mxfp8_cuda.cu
+// Build (Windows): nvcc -O3 -fmad=false -arch=sm_120 --shared -I../../include -o libmxfp8_cuda.dll mxfp8_cuda.cu
+#include "basalt/platform/export.hpp"
+
 #include <cuda_runtime.h>
 
 #include <cstdint>
-
-#ifdef _WIN32
-#define BASALT_EXPORT __declspec(dllexport)
-#else
-#define BASALT_EXPORT __attribute__((visibility("default")))
-#endif
 
 namespace {
 
@@ -78,12 +74,12 @@ int64_t cap_out = 0;                         // bytes
 extern "C" {
 
 // e4: the 127 finite non-negative E4M3 values (float32). 0 on success.
-BASALT_EXPORT int mxfp8_init(const float* e4) {
+BASALT_DLL_EXPORT int mxfp8_init(const float* e4) {
     return cudaMemcpyToSymbol(kE4, e4, sizeof(float) * 127) == cudaSuccess ? 0 : 1;
 }
 
 // rows x cols BF16 (host) -> MXFP8 blocks (rows * cols * 132 / 128 bytes). 0 on success.
-BASALT_EXPORT int mxfp8_rows(const uint16_t* w, int64_t rows, int64_t cols, uint8_t* out) {
+BASALT_DLL_EXPORT int mxfp8_rows(const uint16_t* w, int64_t rows, int64_t cols, uint8_t* out) {
     const int64_t n = rows * cols, groups = n / 32;
     if (n <= 0 || cols % 32 || n % 128) return 2;
     if (n > cap_n || groups * 132 / 4 > cap_out) {

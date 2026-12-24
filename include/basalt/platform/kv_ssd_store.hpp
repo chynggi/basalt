@@ -34,6 +34,8 @@ public:
     bool is_open() const;
     bool using_ioring() const;
     bool ioring_registered() const;
+    /// The I/O path in use, for logs: "IoRing", "IOCP" or "POSIX pread".
+    const char* backend_name() const;
     uint64_t block_bytes() const { return block_bytes_; }
     uint64_t max_blocks() const { return max_blocks_; }
     const std::string& path() const { return path_; }
